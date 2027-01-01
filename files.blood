@@ -1,7 +1,10 @@
 namespace bloody_os
 
-// A flat RAM volume. Empty names are free slots, including after deletion.
+// Sector zero indicates a volatile session. Empty names are free slots.
 priv struct Volume {
+    sector: u8 = 0
+    generation: u64 = 0
+    blocked: bool = false
     names: [[u8; 20]; 16]
     lengths: [u64; 16]
     data: [[u8; 192]; 16]

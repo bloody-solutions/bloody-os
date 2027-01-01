@@ -2,6 +2,7 @@ namespace bloody_os
 
 priv struct Screen {
     cells: [u16; 2000]
+    base: u64 = 0
     pos: u64
     colour: u16
 }
@@ -12,24 +13,20 @@ priv fn serial_init() needs { Machine } {
     Machine.write(0x3f8, 1)
     Machine.write(0x3f9, 0)
     Machine.write(0x3fb, 3)
-    Machine.write(0x3fa, 199)
+    Machine.write(0x3fa, 7)
     Machine.write(0x3fc, 11)
+    Machine.write(0x3f9, 1) // receive interrupt at the first byte
 }
 
 priv fn serial(c: u8) needs { Machine } {
     for _i in 0..65536u64 {
-        if (Machine.read(0x3fd) & 32) != 0 {
+        let status = Machine.read(0x3fd)
+        if status == 255 { return }
+        if (status & 32) != 0 {
             Machine.write(0x3f8, c)
             return
         }
     }
-}
-
-priv fn cursor(pos: u64) needs { Machine } {
-    Machine.write(0x3d4, 14)
-    Machine.write(0x3d5, (pos / 256).to_u8())
-    Machine.write(0x3d4, 15)
-    Machine.write(0x3d5, (pos % 256).to_u8())
 }
 
 priv fn clear(mut s: Screen) needs { Machine } {
@@ -38,10 +35,12 @@ priv fn clear(mut s: Screen) needs { Machine } {
         Machine.put(i.to_u16(), 0x0720)
     }
     s.pos = 0
-    cursor(0)
+    s.base = 0
+    vga_pair(12, 0)
+    vga_pair(14, 0)
 }
 
-priv fn put(mut s: Screen, c: u8) needs { Machine } {
+priv fn put(mut s: Screen, c: u8, update: bool = true) needs { Machine } {
     if c == 10 {
         serial(13)
         serial(10)
@@ -52,29 +51,23 @@ priv fn put(mut s: Screen, c: u8) needs { Machine } {
             serial(32)
             serial(8)
             s.pos -= 1
-            s.cells[s.pos] = 0x0720
-            Machine.put(s.pos.to_u16(), 0x0720)
+            s.cells[(s.base + s.pos) % 2000] = 0x0720
+            Machine.put((s.base + s.pos).to_u16(), 0x0720)
         }
     } else {
         serial(c)
         let cell = s.colour * 256 + c.to_u16()
-        s.cells[s.pos] = cell
-        Machine.put(s.pos.to_u16(), cell)
+        s.cells[(s.base + s.pos) % 2000] = cell
+        Machine.put((s.base + s.pos).to_u16(), cell)
         s.pos += 1
     }
-    if s.pos >= 2000 {
-        for j in 0..2000u64 {
-            let v: u16 = if j < 1920 { s.cells[j + 80] } else { 0x0720 }
-            s.cells[j] = v
-            Machine.put(j.to_u16(), v)
-        }
-        s.pos -= 80
-    }
-    cursor(s.pos)
+    if s.pos >= 2000 { scroll(mut s) }
+    if update { vga_pair(14, s.base + s.pos) }
 }
 
 priv fn print(mut s: Screen, text: str) needs { Machine } {
-    for i in 0..text.len() { put(mut s, text.byte(i)) }
+    for i in 0..text.len() { put(mut s, text.byte(i), false) }
+    vga_pair(14, s.base + s.pos)
 }
 
 priv fn number(mut s: Screen, value: u64) needs { Machine } {

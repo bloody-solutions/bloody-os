@@ -1,0 +1,39 @@
+namespace bloody_os
+
+// Mirror the last 25 rows in RAM. The VGA window moves down one row per
+// scroll. Reset at a multiple of 2000 so the shadow indices stay aligned.
+priv fn next_base(base: u64) -> u64 {
+    if base + 80 == 14000 { 0 } else { base + 80 }
+}
+
+priv fn vga_pair(index: u8, value: u64) needs { Machine } {
+    Machine.write(0x3d4, index)
+    Machine.write(0x3d5, (value / 256).to_u8())
+    Machine.write(0x3d4, index + 1)
+    Machine.write(0x3d5, (value % 256).to_u8())
+}
+
+priv fn scroll(mut s: Screen) needs { Machine } {
+    s.base = next_base(s.base)
+    if s.base == 0 {
+        for j in 0..1920u64 { Machine.put(j.to_u16(), s.cells[j]) }
+    }
+    for j in 1920..2000u64 {
+        let address = s.base + j
+        s.cells[address % 2000] = 0x0720
+        Machine.put(address.to_u16(), 0x0720)
+    }
+    s.pos -= 80
+    vga_pair(12, s.base)
+}
+
+test "the VGA window stays aligned with its shadow across multiple wraps" {
+    let base = 0u64
+    for row in 1..701u64 {
+        let next = next_base(base)
+        assert next % 80 == 0 && next + 2000 <= 16384
+        assert (base + 80) % 2000 == next % 2000
+        assert (next == 0) == (row % 175 == 0)
+        base = next
+    }
+}

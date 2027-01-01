@@ -3,6 +3,8 @@ namespace bloody_os
 // The entire hardware interface. All policy, including the console, lives in Blood.
 priv extern service Machine {
     fn read(port: u16) -> u8 = "port_in"
+    fn read16(port: u16) -> u16 = "port_in16"
+    fn write16(port: u16, value: u16) = "port_out16"
     fn write(port: u16, value: u8) = "port_out"
     fn put(cell: u16, value: u16) = "vga_put"
     fn wait() = "timer_wait"

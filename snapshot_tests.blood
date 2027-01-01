@@ -1,0 +1,57 @@
+namespace bloody_os
+
+test "saved sessions recover the newest valid generation even when a write tears" {
+    let v = empty_volume()
+    v.generation = 1
+    assert save(mut v, "a", "initial")
+    let first = decode_snapshot(encode_snapshot(v), 1)
+    v.generation = 2
+    assert save(mut v, "a", "replacement")
+    let b = encode_snapshot(v)
+    let second = decode_snapshot(b, 9)
+    assert latest(first, second) is .Some(cur) && cur.generation == 2
+    b[32] = 0
+    assert decode_snapshot(b, 9).is_none()
+    assert latest(first, decode_snapshot(b, 9)) is .Some(prev) && prev.generation == 1
+    assert latest(.None, .None).is_none()
+}
+
+test "saved session validates lengths and control bytes independently of checksum" {
+    let v = empty_volume()
+    v.generation = 1
+    assert save(mut v, "a", "ok")
+    let buf = encode_snapshot(v)
+    buf[9] = 193
+    let bad_size = snapshot_hash(buf)
+    put32(mut buf, 4, bad_size)
+    assert decode_snapshot(buf, 1).is_none()
+    buf[9] = 2
+    buf[30] = 27
+    let bad_text = snapshot_hash(buf)
+    put32(mut buf, 4, bad_text)
+    assert decode_snapshot(buf, 1).is_none()
+}
+
+test "deleted bytes stay out of subsequent snapshots even when slots were shortened" {
+    let v = empty_volume()
+    v.generation = 0xffffffff
+    assert save(mut v, "a", "a long secret")
+    assert save(mut v, "a", "x")
+    assert save(mut v, "b", "sensitive")
+    erase(mut v, 1)
+    let buf = encode_snapshot(v)
+    assert buf[30] == 'x' && buf[31] == 0 && buf[244] == 0
+    let restored = decode_snapshot(buf, 9) ?? empty_volume()
+    assert restored.generation == 0xffffffff && restored.sector == 9
+    assert find_file(restored, "b").is_none()
+    assert restored.sizes[0] == 1
+}
+
+test "empty generation zero and a deliberately emptied volume differ" {
+    let v = empty_volume()
+    assert decode_snapshot(encode_snapshot(v), 1) is .Some(vol) && vol.generation == 0
+    v.generation = 1
+    let restored = decode_snapshot(encode_snapshot(v), 9) ?? empty_volume()
+    assert restored.generation == 1
+    assert find_file(restored, "demo").is_none()
+}

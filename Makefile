@@ -4,7 +4,7 @@ export LC_ALL := C
 HOST := build/host
 DISK := build/bloody-os.img
 
-.PHONY: all check test typecheck lint host-check host-test host-build run window smoke bundled verify benchmark clean
+.PHONY: all check test typecheck lint host-check host-test host-build run saved window smoke bundled verify benchmark clean
 all: $(DISK)
 
 $(HOST): $(wildcard host/*.blood) Makefile
@@ -30,7 +30,7 @@ host-test:
 	$(BLOOD) lint
 	$(BLOOD) test --engine native
 
-run window smoke benchmark: $(DISK)
+run saved window smoke benchmark: $(DISK)
 	$(HOST) $@
 bundled verify: $(HOST)
 	$(HOST) $@

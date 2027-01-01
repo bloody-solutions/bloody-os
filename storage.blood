@@ -1,0 +1,62 @@
+namespace bloody_os
+
+priv fn default_files() -> Volume {
+    let v = empty_volume()
+    let _ = save(mut v, "demo", "6 7 *")
+    let _ = save(mut v, "welcome", "Try write square 12 dup * and then run square")
+    v
+}
+
+priv fn latest(a: Option<Volume>, b: Option<Volume>) -> Option<Volume> {
+    if a is .Some(first) {
+        if b is .Some(second) && second.generation > first.generation { return .Some(second) }
+        return .Some(first)
+    }
+    b
+}
+
+priv fn open_volume(mut s: Screen) -> Volume needs { Machine } {
+    let v = default_files()
+    if !ata_probe() {
+        print(mut s, "Files live in RAM. Type help or try run demo.\n")
+        return v
+    }
+    let a: [u8; 4096] = [0; 4096]
+    let b: [u8; 4096] = [0; 4096]
+    if ata_load(1, mut a) && ata_load(9, mut b) {
+        let first = decode_snapshot(a, 1)
+        let second = decode_snapshot(b, 9)
+        if latest(first, second) is .Some(current) {
+            if first.is_none() || second.is_none() { print(mut s, "Recovered one valid snapshot.\n") }
+            print(mut s, "Saved session. Type help or try ls.\n")
+            if current.generation > 0 { return current }
+            v.sector = current.sector
+            return v
+        }
+    }
+    print(mut s, "State damaged or unreadable. Writes disabled.\n")
+    v.blocked = true
+    v
+}
+
+// Only expose changed files after the disk has acknowledged a cache flush.
+priv fn commit_files(mut s: Screen, mut disk: Volume, mut next: Volume, removed: bool) needs { Machine } {
+    if disk.blocked || disk.generation == 0xffffffff {
+        print(mut s, "Writes disabled. Check your state disk.\n")
+        return
+    }
+    if disk.sector != 0 {
+        next.sector = if disk.sector == 1 { 9 } else { 1 }
+        next.generation += 1
+        let buf = encode_snapshot(next)
+        if !ata_store(next.sector, buf) {
+            disk.blocked = true
+            print(mut s, "Disk error. Change unconfirmed. Restart to recover.\n")
+            return
+        }
+    }
+    disk = next
+    if removed { print(mut s, "Removed.\n") }
+    else if disk.sector != 0 { print(mut s, "Saved to disk.\n") }
+    else { print(mut s, "Saved in RAM.\n") }
+}

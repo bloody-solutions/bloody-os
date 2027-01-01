@@ -1,0 +1,89 @@
+namespace bloody_os
+
+// Primary IDE channel, slave only. Poll for up to two seconds per operation,
+// with a second bound in case the timer interrupt is lost.
+priv fn ata_ready(data: bool) -> bool needs { Machine } {
+    let start = Machine.ticks()
+    for _i in 0..1000000u64 {
+        let status = Machine.read(0x1f7)
+        if status == 0 || status == 255 { return false }
+        if status & 128 == 0 {
+            if status & 33 != 0 { return false }
+            if (status & 8 != 0) == data { return true }
+        }
+        if Machine.ticks() - start >= 200 { return false }
+    }
+    false
+}
+
+priv fn ata_delay() needs { Machine } {
+    for _i in 0..4u64 { let _ = Machine.read(0x3f6) }
+}
+
+priv fn ata_command(op: u8, sector: u8, count: u8) needs { Machine } {
+    Machine.write(0x1f2, count)
+    Machine.write(0x1f3, sector)
+    Machine.write(0x1f4, 0)
+    Machine.write(0x1f5, 0)
+    Machine.write(0x1f7, op)
+    ata_delay()
+}
+
+priv fn ata_read(mut buf: [u8]) -> bool needs { Machine } {
+    if !ata_ready(true) { return false }
+    for i in 0..256u64 {
+        let word = Machine.read16(0x1f0)
+        buf[2*i] = (word & 255).to_u8()
+        buf[2*i + 1] = (word >> 8).to_u8()
+    }
+    ata_delay()
+    true
+}
+
+// QEMU supplies this exact 20-character ATA serial only in saved mode.
+// IDENTIFY returns the serial in big-endian pairs and the capacity as LBA28.
+priv fn ata_probe() -> bool needs { Machine } {
+    Machine.write(0x1f6, 0xf0)
+    ata_delay()
+    if !ata_ready(false) { return false }
+    ata_command(0xec, 0, 0)
+    let sector: [u8; 512] = [0; 512]
+    if !ata_read(mut sector) || !ata_ready(false) { return false }
+    let id = "BLOODYOS-DEDICATED01"
+    for i in 0..20u64 {
+        if sector[20 + (i ^ 1)] != id.byte(i) { return false }
+    }
+    if sector[120] != 0 || sector[121] != 8 || sector[122] != 0 || sector[123] != 0 { return false }
+    ata_command(0x20, 0, 1)
+    if !ata_read(mut sector) || !ata_ready(false) { return false }
+    for i in 0..512u64 {
+        let expected: u8 = if i < 20 { id.byte(i) } else { 0 }
+        if sector[i] != expected { return false }
+    }
+    true
+}
+
+priv fn ata_load(sector: u8, mut buf: [u8; 4096]) -> bool needs { Machine } {
+    ata_command(0x20, sector, 8)
+    for i in 0..8u64 {
+        if !ata_read(mut buf[i*512..(i+1)*512]) { return false }
+    }
+    ata_ready(false)
+}
+
+priv fn ata_store(sector: u8, buf: [u8; 4096]) -> bool needs { Machine } {
+    if (sector != 1 && sector != 9) || !ata_ready(false) { return false }
+    ata_command(0x30, sector, 8)
+    for i in 0..8u64 {
+        if !ata_ready(true) { return false }
+        for j in 0..256u64 {
+            let at = i*512 + j*2
+            Machine.write16(0x1f0, buf[at].to_u16() | (buf[at + 1].to_u16() << 8))
+        }
+        ata_delay()
+    }
+    if !ata_ready(false) { return false }
+    Machine.write(0x1f7, 0xe7)
+    ata_delay()
+    ata_ready(false)
+}

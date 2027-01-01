@@ -34,7 +34,7 @@ priv fn usage(mut s: Screen) needs { Machine } {
     print(mut s, "  clear            Clear the console\n")
     print(mut s, "  reboot / off     Leave this session\n")
     s.colour = 11
-    print(mut s, "RAM files    16 slots, cleared on restart\n")
+    print(mut s, "Files    16 slots, 192 bytes each\n")
     s.colour = 7
     print(mut s, "  ls               List files and sizes\n")
     print(mut s, "  write NAME TEXT  Create or replace a file\n")

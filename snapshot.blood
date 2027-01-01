@@ -1,0 +1,56 @@
+namespace bloody_os
+
+// FNV-1a detects accidental damage. Skip the four checksum bytes.
+priv fn snapshot_hash(buf: [u8]) -> u64 {
+    let h: u64 = 2166136261
+    for i in 0..buf.len {
+        if i >= 4 && i < 8 { continue }
+        h = ((h ^ buf[i].to_u64()) * 16777619) & 0xffffffff
+    }
+    h
+}
+
+priv fn get32(buf: [u8], at: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..4u64 { n += buf[at+i].to_u64() << (8*i) }
+    n
+}
+
+priv fn put32(mut buf: [u8], at: u64, n: u64) {
+    for i in 0..4u64 { buf[at+i] = ((n >> (8*i)) & 255).to_u8() }
+}
+
+priv fn encode_snapshot(v: Volume) -> [u8; 4096] {
+    let buf: [u8; 4096] = [0; 4096]
+    put32(mut buf, 0, v.generation)
+    for i in 0..16u64 {
+        let start = 8 + i*214
+        buf[start] = v.lengths[i].to_u8()
+        buf[start+1] = v.sizes[i].to_u8()
+        for j in 0..v.lengths[i] { buf[start+2+j] = v.names[i][j] }
+        for j in 0..v.sizes[i] { buf[start+22+j] = v.data[i][j] }
+    }
+    let h = snapshot_hash(buf)
+    put32(mut buf, 4, h)
+    buf
+}
+
+priv fn decode_snapshot(buf: [u8; 4096], sector: u8) -> Option<Volume> {
+    if get32(buf, 4) != snapshot_hash(buf) { return .None }
+    let v = empty_volume()
+    v.sector = sector
+    v.generation = get32(buf, 0)
+    for i in 0..16u64 {
+        let start = 8 + i*214
+        let n = buf[start].to_u64()
+        let m = buf[start+1].to_u64()
+        if n == 0 && m == 0 { continue }
+        if n == 0 || n > 20 || m > 192 || v.generation == 0 { return .None }
+        let name = buf[start+2..start+2+n]
+        let payload = buf[start+22..start+22+m]
+        if find_file(v, name).is_some() { return .None }
+        for c in payload { if c < 32 || c > 126 { return .None } }
+        if !save(mut v, name, payload) { return .None }
+    }
+    .Some(v)
+}

@@ -31,7 +31,8 @@ priv fn decode(mut k: Keyboard, scan: u8) -> u8 {
 
 priv fn key(mut k: Keyboard) -> u8 needs { Machine } {
     while true {
-        if (Machine.read(0x3fd) & 1) != 0 {
+        let status = Machine.read(0x3fd)
+        if status != 255 && (status & 1) != 0 {
             let c = Machine.read(0x3f8)
             let previous = k.after_cr
             k.after_cr = c == 13

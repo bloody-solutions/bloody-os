@@ -18,7 +18,7 @@ priv fn vm_args(mode: str, bundled: bool) -> Vec<str> fails { Invalid } {
 
 priv fn launch(mode: str, bundled: bool)
     needs { std.sys.Env, std.sys.Process } fails { Invalid, std.sys.IoError } {
-    run(vm_exe(), vm_args(mode, bundled)?)?
+    interactive(vm_args(mode, bundled)?)?
 }
 
 priv fn smoke() needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
@@ -62,4 +62,6 @@ priv fn smoke() needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio,
     }
     vm_off(mut child, mut pending, "Powering off.\n")?
     std.sys.Stdio.write_out("PASS  BIOS, timer, shell, files, programs, reboot and shutdown\n")?
+    state_smoke()?
+    vga_smoke()?
 }

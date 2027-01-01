@@ -52,6 +52,7 @@ priv fn pc_faults(mut p: Pc) {
     }
     p.disable()
     p.forward()
+    pc_first_row(mut p)
     p.set(PC_DI, 0xb8000)
     p.set(PC_A, 0x4f20)
     p.set(PC_C, 80)

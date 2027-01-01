@@ -1,0 +1,68 @@
+namespace host
+
+// Time from spawn to the first prompt, then two interactive workloads. Each
+// request waits for the correct answer and the next prompt before continuing.
+priv fn workload(mut child: std.sys.IoChild, mut pending: str, cmd: str, answer: str, count: u64) -> u64
+    needs { std.sys.Clock, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    for _ in 0..count {
+        child.write_all("$cmd\n")?
+        let reply = vm_expect(mut child, mut pending, "bloody-os > ", false)?
+        if !reply.contains(answer) { fail Invalid { message: "Bad reply to $cmd: $reply" } }
+    }
+    timer.elapsed_ns()
+}
+
+priv fn guest_trial(path: str) -> Vec<u64>
+    needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let disk = path.replace(",", ",,")
+    let args: Vec<str> = ["-machine", "pc", "-accel", "tcg", "-m", "64M",
+        "-nic", "none", "-display", "none", "-monitor", "none", "-boot", "c",
+        "-drive", "file=$disk,format=raw,if=ide,snapshot=on", "-serial", "stdio"]
+    let timer = std.time.Timer.start()
+    let child = vm_start(args)?
+    defer std.sys.IoChild.abort(move child)
+    let pending = ""
+    let _ = vm_expect(mut child, mut pending, "bloody-os > ", false)?
+    let boot = timer.elapsed_ns()
+    let short = workload(mut child, mut pending, "run demo", "= 42", 64)?
+    let long = workload(mut child, mut pending, "help", "Execute a saved program", 24)?
+    vm_off(mut child, mut pending, "Powering off.\n", false)?
+    [boot, short, long]
+}
+
+priv fn bench_guest(reference: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("guest-")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let paths: Vec<str> = []
+    for src in [reference.clone(), "build/bloody-os.img"] {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(src, 1048576)?
+        if data.len() < 512 || data.view_of()[510] != 85 || data.view_of()[511] != 170 {
+            fail Invalid { message: "Expected a BIOS disk." }
+        }
+        let path = std.path.join(tmp.path(), "${paths.len()}.img")
+        std.sys.Fs.write_atomic(path, data.view_of())?
+        paths.push(move path)
+    }
+    let results: Vec<Vec<u64>> = [[], [], [], [], [], []]
+    let cases = ["boot", "run_64", "help_24"]
+    for pair in 0..8u64 {
+        for turn in 0..2u64 {
+            let which = (pair + turn) % 2
+            let sample = guest_trial(paths[which])?
+            if pair == 0 { continue }
+            for i in 0..3u64 { results[2*i+which].push(sample[i]) }
+        }
+    }
+    std.sys.Stdio.write_out("case,image,median_us,min_us,max_us\n")?
+    for i in 0..6u64 {
+        let row = results[i].clone()
+        row.sort()
+        let label = if i % 2 == 0 { "reference" } else { "current" }
+        let times = "${row[3]/1000},${row[0]/1000},${row[6]/1000}"
+        std.sys.Stdio.write_out("${cases[i/2]},$label,$times\n")?
+    }
+}

@@ -50,7 +50,7 @@ test "relinking kernel main leaves the exported hardware addresses unchanged" {
         assert entry.1 >= 0x10000 && entry.1 < 0x10000 + code.len()
         assert other.exports.get(entry.0)? == entry.1
     }
-    for name in ["port_in", "port_out", "vga_put", "cpu_reset", "cpu_poweroff", "usable_kib",
+    for name in ["port_in", "port_out", "port_in16", "port_out16", "vga_put", "cpu_reset", "cpu_poweroff", "usable_kib",
                  "timer_ticks", "timer_init", "timer_wait", "memset", "memcpy", "memmove"] {
         assert symbols.contains(name)
     }

@@ -1,0 +1,53 @@
+namespace host
+
+priv fn state_session(args: Vec<str>, start: str, steps: Vec<(str, str)>)
+    needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let child = vm_start(args)?
+    defer std.sys.IoChild.abort(move child)
+    let pending = ""
+    let prompt = "bloody-os > "
+    let greeting = vm_expect(mut child, mut pending, prompt)?
+    if !greeting.contains(start) { fail Invalid { message: "Expected $start at boot." } }
+    for (command, answer) in steps {
+        child.write_all("$command\n")?
+        let reply = vm_expect(mut child, mut pending, prompt)?
+        if !reply.contains(answer) { fail Invalid { message: "Expected $answer after $command." } }
+    }
+    vm_off(mut child, mut pending, "Powering off.\n")?
+}
+
+priv fn state_smoke() needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("os-smoke-")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let path = std.path.join(tmp.path(), "test.img")
+    let args = saved_args(false, path)?
+    let ordinary = args.clone()
+    let last = ordinary.len() - 1
+    ordinary[last] = ordinary[last].replace(STATE_ID, "OTHER-DRIVE")
+    state_session(ordinary, "Files live in RAM", [("write test text", "Saved in RAM.")])?
+    state_session(args, "Saved session", [
+        ("write test 11 dup *", "Saved to disk."), ("write test 12 dup *", "Saved to disk.")
+    ])?
+    state_session(args, "Saved session", [("run test", "= 144")])?
+    let data = std.sys.Fs.read(path)?
+    // Generation two is in LBA 1. Damage its checksum and boot again.
+    data[516] = data[516] ^ 1
+    std.sys.Fs.write_atomic(path, data)?
+    state_session(args, "Recovered one valid snapshot.", [
+        ("run test", "= 121"), ("rm test", "Removed.")
+    ])?
+    state_session(args, "Saved session", [("cat test", "No such file.")])?
+    data[9*512+4] = data[9*512+4] ^ 1
+    std.sys.Fs.write_atomic(path, data)?
+    state_session(args, "Writes disabled.", [("write test text", "Writes disabled.")])?
+    // Deliberately bypass the launcher check with a scratch disk in this test.
+    data[0] = 0
+    std.sys.Fs.write_atomic(path, data)?
+    state_session(args, "Files live in RAM", [("write test text", "Saved in RAM.")])?
+    if std.bytes.cmp(std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?.view_of(), data) != .Equal {
+        fail Invalid { message: "Guest modified an unrecognised disk." }
+    }
+    std.sys.Stdio.write_out("PASS  saved sessions, recovery, deletion and foreign disk protection\n")?
+}

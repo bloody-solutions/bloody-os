@@ -29,7 +29,7 @@ priv fn pc_controllers(mut p: Pc) {
     p.output(0x40)
     p.set(PC_A, reload >> 8, 8)
     p.output(0x40)
-    pc_pic(mut p, 0x21, 0xfe) // IRQ0 only
+    pc_pic(mut p, 0x21, 0xec) // IRQ0 timer, IRQ1 keyboard, IRQ4 COM1
 }
 
 priv fn pc_timer(mut p: Pc) {
@@ -40,11 +40,7 @@ priv fn pc_timer(mut p: Pc) {
     p.set(PC_DI, PC_IDT)
     p.clear_reg(PC_C)
     p.place("gate")
-    p.address(PC_A, "fault")
-    p.arithmetic(PC_CMP, PC_C, PC_IRQ)
-    p.branch(PC_NOT_EQ, "selected")
-    p.address(PC_A, "tick")
-    p.place("selected")
+    pc_gate_target(mut p)
     // Each 16-byte gate uses selector 0x18 and a present interrupt gate.
     p.byte(0x66)
     p.byte(0xab) // store low word, advance RDI
@@ -70,6 +66,10 @@ priv fn pc_timer(mut p: Pc) {
     p.place("tick")
     p.byte(0x50) // save RAX
     pc_physical(mut p, 0xff, PC_TICKS)
+    p.jump("acknowledge")
+    p.place("wake")
+    p.byte(0x50)
+    p.place("acknowledge")
     p.set(PC_A, PC_IRQ, 8)
     p.output(0x20) // EOI
     p.byte(0x58)
@@ -79,9 +79,7 @@ priv fn pc_timer(mut p: Pc) {
     p.symbol("timer_ticks")
     pc_physical(mut p, 0x8b, PC_TICKS)
     p.ret()
-    p.symbol("timer_wait")
-    p.stop()
-    p.ret()
+    pc_input_wait(mut p)
     p.place("idtr")
     p.word(4095)
     p.number(PC_IDT, 8)

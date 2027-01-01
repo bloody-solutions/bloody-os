@@ -6,7 +6,7 @@ priv fn vm_exe() -> str needs { std.sys.Env } {
 
 // Keep unconsumed output across reads. A single pipe read may include a
 // partial reply, an entire prompt or both. Normalise CRLF from the serial port.
-priv fn vm_expect(mut child: std.sys.IoChild, mut pending: str, marker: str) -> str
+priv fn vm_expect(mut child: std.sys.IoChild, mut pending: str, marker: str, show: bool = true) -> str
     needs { std.sys.Clock, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
     let timer = std.time.Timer.start()
     let budget: u64 = 30000000000
@@ -27,7 +27,7 @@ priv fn vm_expect(mut child: std.sys.IoChild, mut pending: str, marker: str) -> 
             fail Invalid { message: "Serial read failed or timed out waiting for '$marker'." }
         }
         if count == 0 { fail Invalid { message: "Guest stopped before '$marker'." } }
-        std.sys.Stdio.write_out(chunk.view_of())?
+        if show { std.sys.Stdio.write_out(chunk.view_of())? }
         let text = chunk.to_str() ?? fail Invalid { message: "Invalid serial output." }
         pending.push(text.replace("\r", ""))
     }
@@ -42,10 +42,10 @@ priv fn vm_start(args: Vec<str>) -> std.sys.IoChild
     std.sys.spawn_io(cmd, opts) ?? fail Invalid { message: "Failed to start QEMU. Check QEMU and PATH." }
 }
 
-priv fn vm_off(mut child: std.sys.IoChild, mut pending: str, goodbye: str)
+priv fn vm_off(mut child: std.sys.IoChild, mut pending: str, goodbye: str, show: bool = true)
     needs { std.sys.Clock, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
     child.write_all("off\n")?
-    let _ = vm_expect(mut child, mut pending, goodbye)?
+    let _ = vm_expect(mut child, mut pending, goodbye, show)?
     if child.wait_within(8000000000)? != .Some(std.sys.Exit.Code { code: 0 }) {
         fail Invalid { message: "Guest failed to shut down cleanly." }
     }

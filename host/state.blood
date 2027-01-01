@@ -1,0 +1,47 @@
+namespace host
+
+priv const STATE_ID: str = "BLOODYOS-DEDICATED01"
+priv const STATE_FILE: str = "./bloody-os.state"
+
+// A valid generation zero tells the guest to populate example files.
+priv fn new_state(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let (temp, fd) = std.sys.AtomicFile.create(path, 0o600)?.into_parts()
+    defer std.sys.Fs.close_quiet(move fd)
+    defer std.sys.Fs.remove_os(temp) ?? ()
+    let data = Vec.filled<u8>(1048576, 0)
+    for i in 0..STATE_ID.len() { data[i] = STATE_ID.byte(i) }
+    let h: u64 = 2166136261
+    for _i in 0..4092u64 { h = (h * 16777619) & 0xffffffff }
+    for lba in [1u64, 9] { data.put_u32_le(lba * 512 + 4, h.to_u32()) }
+    std.sys.Fs.write_all(fd, data)?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.link_os(temp, std.path.OsPath.from_str(path))?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(path) ?? "."))?
+}
+
+priv fn check_state(path: str) needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let bad = Invalid { message: "Unrecognised state disk '$path'. Leaving it alone. Try run." }
+    let stat = std.sys.Fs.lstat(path)?
+    if stat.kind != .File || stat.len != 1048576 || stat.nlink != 1 { fail bad }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let sector = std.sys.Fs.read_exact_at(fd, 0, 512)?
+    for i in 0..512u64 {
+        let expected: u8 = if i < STATE_ID.len() { STATE_ID.byte(i) } else { 0 }
+        if sector[i] != expected { fail bad }
+    }
+}
+
+priv fn saved_args(bundled: bool, path: str) -> Vec<str>
+    needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    if (try std.sys.Fs.lstat(path)) is .Err(err) {
+        if err.kind != .NotFound { fail err }
+        new_state(path)?
+    }
+    check_state(path)?
+    let args = vm_args("run", bundled)?
+    let state = path.replace(",", ",,")
+    args.append_move(["-drive", "if=none,id=state,format=raw,file=$state",
+                      "-device", "ide-hd,drive=state,bus=ide.0,unit=1,serial=$STATE_ID"])
+    move args
+}

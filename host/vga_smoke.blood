@@ -1,0 +1,42 @@
+namespace host
+
+// Boot without COM1. Feed the PS/2 keyboard from QEMU's monitor and
+// inspect guest text memory directly, independent of the serial test.
+priv fn vga_has(mut child: std.sys.IoChild, mut queue: str, address: str, cells: str)
+    needs { std.sys.Stdio, std.sys.Clock } fails { Invalid, std.sys.IoError } {
+    for _ in 0..100u64 {
+        child.write_all("xp /8bx $address\n")?
+        let row = vm_expect(mut child, mut queue, "(qemu) ", false)?
+        if row.contains(cells) { return }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    fail Invalid { message: "Expected VGA text at $address." }
+}
+
+priv fn vga_smoke() needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let args = vm_args("window", false)?
+    for i in 1..args.len() {
+        if args[i-1] == "-monitor" { args[i] = "stdio" }
+    }
+    args.append_move(["-display", "none"])
+    let child = vm_start(args)?
+    defer std.sys.IoChild.abort(move child)
+    let pending = ""
+    let _ = vm_expect(mut child, mut pending, "(qemu) ", false)?
+    vga_has(mut child, mut pending, "0xb81e0", "0x62 0x0a 0x6c 0x0a")?
+    for key in ["r", "u", "n", "spc", "d", "e", "m", "o", "ret"] {
+        child.write_all("sendkey $key 10\n")?
+        let _ = vm_expect(mut child, mut pending, "(qemu) ", false)?
+        std.sys.Clock.sleep(std.time.millis(30))
+    }
+    vga_has(mut child, mut pending, "0xb8280", "0x3d 0x07 0x20 0x07 0x34 0x07 0x32 0x07")?
+    for key in ["o", "f", "f", "ret"] {
+        child.write_all("sendkey $key 10\n")?
+        std.sys.Clock.sleep(std.time.millis(30))
+    }
+    if child.wait_within(5000000000)? != .Some(std.sys.Exit.Code { code: 0 }) {
+        fail Invalid { message: "PS/2 shutdown failed." }
+    }
+    std.sys.Stdio.write_out("PASS  PS/2 input and VGA output without COM1\n")?
+}

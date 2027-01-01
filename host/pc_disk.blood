@@ -13,7 +13,7 @@ priv fn pc_packet_op(mut p: Pc, action: u8, name: str, amount: u64) {
     p.word(amount)
 }
 
-priv fn pc_read_kernel(mut p: Pc) {
+priv fn pc_read_kernel(mut p: Pc, chunks: u64) {
     pc_drive(mut p, false)
     p.set(PC_B, 0x55aa, 16)
     p.set(4, 0x41, 8) // AH, BIOS extension check
@@ -24,7 +24,8 @@ priv fn pc_read_kernel(mut p: Pc) {
     p.arithmetic(PC_AND, PC_C, 1, 16)
     p.branch(PC_EQUAL, "disk_error", true)
 
-    // Eight 32 KiB transfers, each confined to a 64 KiB DMA window.
+    // Load only occupied 32 KiB chunks, each confined to a 64 KiB DMA window.
+    assert chunks >= 1 && chunks <= 8
     p.place("read")
     p.byte(0xc7)
     p.byte(0x06)
@@ -37,7 +38,7 @@ priv fn pc_read_kernel(mut p: Pc) {
     p.branch(PC_BELOW, "disk_error", true)
     pc_packet_op(mut p, PC_ADD, "sector", 64)
     pc_packet_op(mut p, PC_ADD, "segment", 0x800)
-    pc_packet_op(mut p, PC_CMP, "segment", 0x5000)
+    pc_packet_op(mut p, PC_CMP, "segment", 0x1000 + chunks * 0x800)
     p.branch(PC_BELOW, "read")
 }
 

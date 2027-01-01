@@ -1,0 +1,63 @@
+namespace host
+
+// IRQ1 and IRQ4 wake the halted CPU. Only the foreground input loop drains
+// the controller or UART FIFO. The interrupt handler just acknowledges the PIC.
+priv fn pc_gate_target(mut p: Pc) {
+    p.address(PC_A, "fault")
+    p.arithmetic(PC_CMP, PC_C, PC_IRQ)
+    p.branch(PC_NOT_EQ, "input_gate")
+    p.address(PC_A, "tick")
+    p.jump("selected")
+    p.place("input_gate")
+    p.arithmetic(PC_CMP, PC_C, PC_IRQ + 1)
+    p.branch(PC_EQUAL, "wake_gate")
+    p.arithmetic(PC_CMP, PC_C, PC_IRQ + 4)
+    p.branch(PC_NOT_EQ, "selected")
+    p.place("wake_gate")
+    p.address(PC_A, "wake")
+    p.place("selected")
+}
+
+priv fn pc_input_wait(mut p: Pc) {
+    p.symbol("timer_wait")
+    // Repeat the readiness check with interrupts masked. STI defers delivery
+    // through HLT so a byte arriving just before sleep cannot strand the CPU.
+    p.disable()
+    p.set(PC_D, 0x3fd)
+    p.byte(0xec)
+    p.arithmetic(PC_CMP, PC_A, 255, 8)
+    p.branch(PC_EQUAL, "no_serial")
+    p.arithmetic(PC_AND, PC_A, 1, 8)
+    p.branch(PC_NOT_EQ, "ready")
+    p.place("no_serial")
+    p.input(0x64)
+    p.arithmetic(PC_AND, PC_A, 1, 8)
+    p.branch(PC_NOT_EQ, "ready")
+    p.enable()
+    p.stop()
+    p.ret()
+    p.place("ready")
+    p.enable()
+    p.ret()
+}
+
+// A fault can occur with a non-zero VGA start address.
+priv fn pc_first_row(mut p: Pc) {
+    p.set(PC_D, 0x3d4)
+    for index in [12u64, 13] {
+        p.set(PC_A, index, 16)
+        p.size(16)
+        p.byte(0xef)
+    }
+}
+
+test "input wakes the processor without advancing the PIT clock" {
+    let p = pc_generate(0x11000)
+    let wake = (p.labels.get("wake") ?? 0) - p.base
+    let tick = (p.labels.get("tick") ?? 0) - p.base
+    let wait = (p.exports.get("timer_wait") ?? 0) - p.base
+    let code = pc_resolve(move p)
+    assert wake > tick && code[wake] == 0x50
+    assert code[wait] == 0xfa
+    assert std.bytes.find(code, wait, wait+32, [0xfb, 0xf4, 0xc3]) < wait+32
+}

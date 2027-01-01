@@ -1,6 +1,6 @@
 namespace host
 
-// The BIOS reads 512 sectors at 64 KiB. Reserve the first page for the
+// The BIOS reads up to 512 sectors at 64 KiB. Reserve the first page for the
 // processor transition, interrupt handlers and the Blood runtime primitives.
 priv const ENTRY: u64 = 0x10000
 priv const TEXT: u64 = 0x11000
@@ -23,9 +23,6 @@ priv fn boot_image(elf: [u8]) -> Vec<u8> fails { Invalid } {
     let count = std.bytes.load_u16_le(elf, 56).to_u64()
     if table > elf.len || count > (elf.len-table)/56 { fail bad }
     let disk = Vec.filled<u8>(1048576, 0)
-    let start = pc_boot()
-    if start.len() != 512 || std.bytes.load_u16_le(start, 510) != 0xaa55 { fail bad }
-    place(mut disk, 0, start)?
     let seen = false
     let end = TEXT
     for i in 0..count {
@@ -49,6 +46,9 @@ priv fn boot_image(elf: [u8]) -> Vec<u8> fails { Invalid } {
         place(mut disk, 512+address-ENTRY, elf[file..file+size])?
     }
     if !seen { fail bad }
+    let start = pc_boot(kernel_chunks(end))
+    if start.len() != 512 || std.bytes.load_u16_le(start, 510) != 0xaa55 { fail bad }
+    place(mut disk, 0, start)?
     let code = pc_entry(entry)
     if code.len() > TEXT-ENTRY || code.is_empty() { fail bad }
     place(mut disk, 512, code)?
@@ -79,4 +79,17 @@ test "reject short kernels and disk writes past the end" {
     assert (try boot_image(data)).is_err()
     assert (try place(mut data, 3, b"z")).is_err()
     assert (try place(mut data, std.u64.MAX, b"z")).is_err()
+}
+
+priv fn kernel_chunks(end: u64) -> u64 {
+    assert end >= TEXT && end <= LIMIT
+    (end - ENTRY + 32767) / 32768
+}
+
+test "the BIOS reads the last partial chunk without reading past the kernel reservation" {
+    assert kernel_chunks(TEXT) == 1
+    assert kernel_chunks(ENTRY + 32768) == 1
+    assert kernel_chunks(ENTRY + 32769) == 2
+    assert kernel_chunks(LIMIT) == 8
+    assert pc_boot(1) != pc_boot(8)
 }

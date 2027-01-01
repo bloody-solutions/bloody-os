@@ -1,0 +1,32 @@
+namespace host
+
+test "saved mode never replaces arbitrary data or attaches a symlink" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("os-state-")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let file = std.path.join(temp.path(), "other.img")
+        std.sys.write_text(file, "existing data")?
+        assert (try new_state(file)).is_err()
+        assert (saved_args(false, file) ?? []).is_empty()
+        assert std.sys.Fs.read_text(file)? == "existing data"
+        let path = std.path.join(temp.path(), "data.img")
+        let args = saved_args(false, path)?
+        assert args.contains("ide-hd,drive=state,bus=ide.0,unit=1,serial=$STATE_ID")
+        let alias = std.path.join(temp.path(), "alias.img")
+        std.sys.Fs.symlink(path, alias)?
+        assert (saved_args(false, alias) ?? []).is_empty()
+        std.sys.Fs.link_os(std.path.OsPath.from_str(path), std.path.OsPath.from_str("$path.link"))?
+        assert (saved_args(false, path) ?? []).is_empty()
+    }
+}
+
+test "reject a same-size disk with an incorrect marker" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("os-state-")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = std.path.join(temp.path(), "foreign.img")
+        let data = Vec.filled<u8>(1048576, 0)
+        std.sys.Fs.write_atomic(path, data)?
+        assert (saved_args(true, path) ?? []).is_empty()
+    }
+}

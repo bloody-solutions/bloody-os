@@ -29,10 +29,23 @@ priv fn pc_devices(mut p: Pc) {
     p.byte(0xee) // output byte to DX
     p.ret()
 
+    p.symbol("port_in16")
+    p.reg(0x89, PC_D, PC_DI, 16)
+    p.clear_reg(PC_A)
+    p.size(16)
+    p.byte(0xed) // input word to AX
+    p.ret()
+    p.symbol("port_out16")
+    p.reg(0x89, PC_D, PC_DI, 16)
+    p.reg(0x89, PC_A, PC_SI, 16)
+    p.size(16)
+    p.byte(0xef) // output word from AX
+    p.ret()
+
     p.symbol("vga_put")
     p.byte(0x0f)
     p.reg(0xb7, PC_DI, PC_DI) // zero extend DI
-    p.arithmetic(PC_CMP, PC_DI, 80 * 25)
+    p.arithmetic(PC_CMP, PC_DI, 16384) // 32 KiB VGA text aperture
     p.branch(PC_ABOVE_EQ, "skip")
     p.size(16)
     p.byte(0x89)

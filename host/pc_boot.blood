@@ -1,6 +1,6 @@
 namespace host
 
-priv fn pc_boot() -> Vec<u8> {
+priv fn pc_boot(chunks: u64 = 8) -> Vec<u8> {
     let p = pc_new(0x7c00)
     p.disable()
     p.clear_reg(PC_A, 16)
@@ -14,7 +14,7 @@ priv fn pc_boot() -> Vec<u8> {
     p.set(PC_A, 3, 16)
     p.bios(0x10) // VGA text, 80 by 25
     pc_feature_check(mut p)
-    pc_read_kernel(mut p)
+    pc_read_kernel(mut p, chunks)
     pc_memory_map(mut p)
     pc_protected_mode(mut p)
     pc_boot_failure(mut p)

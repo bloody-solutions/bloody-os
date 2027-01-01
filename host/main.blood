@@ -3,17 +3,20 @@ namespace host
 priv fn dispatch(args: Vec<str>)
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
     fails { Invalid, std.sys.IoError } {
-    let usage = Invalid { message: "Use disk, run, window, bundled, vga, smoke, verify, checksum or benchmark." }
+    let usage = Invalid { message: "Use bench-guest OLD.img, disk, run, saved, window, bundled, bundled-saved, vga, smoke, verify, checksum, bench-state or benchmark." }
+    if args.len() == 2 && args[0] == "bench-guest" { bench_guest(args[1])?; return }
     if args.len() != 1 { fail usage }
     match args[0] {
         "disk" => os_disk()?
         "run" | "window" => launch(args[0], false)?
         "bundled" => launch("run", true)?
+        "saved" | "bundled-saved" => interactive(saved_args(args[0] == "bundled-saved", STATE_FILE)?)?
         "vga" => launch("window", true)?
         "smoke" => smoke()?
         "verify" => verify()?
         "checksum" => std.sys.Stdio.write_out(hash_image("build/bloody-os.img")?)?
         "benchmark" => benchmark()?
+        "bench-state" => bench_state()?
         _ => fail usage
     }
 }

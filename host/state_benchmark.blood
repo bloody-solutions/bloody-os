@@ -1,0 +1,45 @@
+namespace host
+
+priv fn state_trial(args: Vec<str>, expect: str) -> u64
+    needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let child = vm_start(args)?
+    defer std.sys.IoChild.abort(move child)
+    let pending = ""
+    let _ = vm_expect(mut child, mut pending, "bloody-os > ", false)?
+    let _ = workload(mut child, mut pending, "write test 11 dup *", expect, 1)?
+    let timer = std.time.Timer.start()
+    for _i in 0..16u64 {
+        let _ = workload(mut child, mut pending, "write test 12 dup *", expect, 1)?
+        let _ = workload(mut child, mut pending, "write test 11 dup *", expect, 1)?
+    }
+    let elapsed = timer.elapsed_ns()
+    let _ = workload(mut child, mut pending, "run test", "= 121", 1)?
+    vm_off(mut child, mut pending, "Powering off.\n", false)?
+    elapsed
+}
+
+priv fn bench_state() needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("os-bench-")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let cases = ["RAM", "ATA"]
+    let replies = ["Saved in RAM.", "Saved to disk."]
+    let results: Vec<Vec<u64>> = [[], []]
+    for pair in 0..8u64 {
+        let file = std.path.join(tmp.path(), "$pair.img")
+        let modes = [vm_args("run", false)?, saved_args(false, file)?]
+        for turn in 0..2u64 {
+            let which = (pair + turn) % 2
+            let sample = state_trial(modes[which], replies[which])?
+            if pair > 0 { results[which].push(sample) }
+        }
+    }
+    std.sys.Stdio.write_out("storage,writes,median_us,min_us,max_us\n")?
+    for i in 0..2u64 {
+        let row = results[i].clone()
+        row.sort()
+        let times = "${row[3]/1000},${row[0]/1000},${row[6]/1000}"
+        std.sys.Stdio.write_out("${cases[i]},32,$times\n")?
+    }
+}

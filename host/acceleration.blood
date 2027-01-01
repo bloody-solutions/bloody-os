@@ -1,0 +1,35 @@
+namespace host
+
+// Affect interactive boots only. Tests and measurements use software emulation.
+priv fn accelerate(mut args: Vec<str>, mode: str) fails { Invalid } {
+    if mode != "tcg" && mode != "kvm" {
+        fail Invalid { message: "Use tcg or kvm for BLOODY_ACCEL." }
+    }
+    args.append_move(["-accel", mode.clone()])
+    if mode == "kvm" {
+        for i in 1..args.len() {
+            if args[i-1] == "-cpu" { args[i] = "host"; return }
+        }
+        args.append_move(["-cpu", "host"])
+    }
+}
+
+priv fn interactive(args: Vec<str>) needs { std.sys.Env, std.sys.Process }
+    fails { Invalid, std.sys.IoError } {
+    let params = args.clone()
+    accelerate(mut params, std.sys.Env.var_non_empty("BLOODY_ACCEL") ?? "tcg")?
+    run(vm_exe(), params)?
+}
+
+test "explicit KVM selects the host CPU once and keeps software emulation available" {
+    let pc: Vec<str> = ["-machine", "pc"]
+    let max: Vec<str> = ["-cpu", "max"]
+    let soft = max.clone()
+    accelerate(mut pc, "kvm")?
+    accelerate(mut max, "kvm")?
+    accelerate(mut soft, "tcg")?
+    assert std.text.join(pc, " ") == "-machine pc -accel kvm -cpu host"
+    assert std.text.join(max, " ") == "-cpu host -accel kvm"
+    assert std.text.join(soft, " ") == "-cpu max -accel tcg"
+    assert (try accelerate(mut soft, "invalid")).is_err()
+}

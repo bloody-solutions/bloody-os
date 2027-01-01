@@ -1,0 +1,13 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  blood:
+    uses: bloody-solutions/.github/.github/workflows/blood.yml@ebc04dad3e6017de445610c8b671cf347e9da6da

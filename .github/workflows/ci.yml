@@ -16,3 +16,9 @@ concurrency:
 jobs:
   blood:
     uses: bloody-solutions/.github/.github/workflows/blood.yml@357cd0dec71b4e43fe01235b5e11a9a78c92e656
+
+  smoke:
+    uses: bloody-solutions/.github/.github/workflows/blood.yml@357cd0dec71b4e43fe01235b5e11a9a78c92e656
+    with:
+      target: smoke
+      packages: qemu-system-x86

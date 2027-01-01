@@ -1,0 +1,14 @@
+namespace bloody_os
+
+// The entire hardware interface. All policy, including the console, lives in Blood.
+priv extern service Machine {
+    fn read(port: u16) -> u8 = "port_in"
+    fn write(port: u16, value: u8) = "port_out"
+    fn put(cell: u16, value: u16) = "vga_put"
+    fn wait() = "timer_wait"
+    fn ticks() -> u64 = "timer_ticks"
+    fn clock() = "timer_init"
+    fn reset() = "cpu_reset"
+    fn poweroff() = "cpu_poweroff"
+    fn ram() -> u64 = "usable_kib"
+}

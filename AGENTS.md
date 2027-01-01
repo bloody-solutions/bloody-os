@@ -4,6 +4,6 @@
 ## Build and test
 
 - Use Blood 0.0.30 and Clang 19 on x86-64 Linux.
-- Run `make check` for VM tests, type checking and lint.
+- Run `make check` for kernel and host tests, lint, type checking, an image build and verification.
 - Run `make` to build `build/bloody-os.img`.
-- Run `make smoke` to boot the rebuilt disk with QEMU and Python 3.
+- Run `make smoke` to boot the rebuilt disk with QEMU.

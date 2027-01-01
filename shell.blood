@@ -1,52 +1,5 @@
 namespace bloody_os
 
-priv fn skip_spaces(line: [u8], offset: u64) -> u64 {
-    let i = offset
-    while i < line.len && line[i] == 32 { i += 1 }
-    i
-}
-
-priv fn word_end(line: [u8], offset: u64) -> u64 {
-    let i = offset
-    while i < line.len && line[i] != 32 { i += 1 }
-    i
-}
-
-priv fn output(mut s: Screen, bytes: [u8]) needs { Machine } {
-    for c in bytes { put(mut s, c) }
-}
-
-priv fn run(mut s: Screen, code: [u8]) needs { Machine } {
-    if evaluate(code) is .Some(value) {
-        print(mut s, "= ")
-        number(mut s, value)
-        put(mut s, 10)
-    } else {
-        print(mut s, "Invalid program or arithmetic. Try eval 6 7 *\n")
-    }
-}
-
-priv fn usage(mut s: Screen) needs { Machine } {
-    s.colour = 11
-    print(mut s, "System\n")
-    s.colour = 7
-    print(mut s, "  info             Memory and time since boot\n")
-    print(mut s, "  clear            Clear the console\n")
-    print(mut s, "  reboot / off     Leave this session\n")
-    s.colour = 11
-    print(mut s, "RAM files    16 slots, cleared on restart\n")
-    s.colour = 7
-    print(mut s, "  ls               List files and sizes\n")
-    print(mut s, "  write NAME TEXT  Create or replace a file\n")
-    print(mut s, "  cat NAME         Read the file\n")
-    print(mut s, "  rm NAME          Delete the file\n")
-    s.colour = 11
-    print(mut s, "Programs    16 unsigned integer slots\n")
-    s.colour = 7
-    print(mut s, "  eval 5 dup *     Square a number. Try + - * / % dup swap drop\n")
-    print(mut s, "  run demo         Execute a saved program\n")
-}
-
 priv fn command(mut s: Screen, mut disk: Volume, line: [u8]) needs { Machine } {
     let start = skip_spaces(line, 0)
     if start == line.len { return }

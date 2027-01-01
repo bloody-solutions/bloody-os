@@ -1,0 +1,68 @@
+namespace host
+
+test "relative branches span the full signed byte range" {
+    let p = pc_new(0x7c00)
+    p.place("back")
+    p.branch(PC_EQUAL, "end")
+    for _ in 0..124u64 { p.byte(0) }
+    p.branch(PC_NOT_EQ, "back")
+    p.byte(0)
+    p.place("end")
+    p.ref_to("back", 2)
+    let code = pc_resolve(move p)
+    assert code[1] == 127
+    assert code[127] == 128
+    assert std.bytes.load_u16_le(code, 129) == 0x7c00
+}
+
+test "BIOS boot signature and first read agree on the image layout" {
+    let sector = pc_boot()
+    assert sector.len() == 512
+    assert std.bytes.load_u16_le(sector, 510) == 0xaa55
+    let at = std.bytes.find(sector, 0, 510, [16, 0, 64, 0])
+    assert at % 4 == 0 && at + 16 <= 510
+    assert std.bytes.load_u16_le(sector, at + 4) == 0
+    assert std.bytes.load_u16_le(sector, at + 6) == 0x1000
+    assert std.bytes.load_u64_le(sector, at + 8) == 1
+}
+
+test "selectors address flat protected code, data and long mode code" {
+    let sector = pc_boot()
+    let op = std.bytes.find(sector, 0, 510, [0x0f, 0x01, 0x16])
+    assert op + 5 <= 510
+    let gdtr = std.bytes.load_u16_le(sector, op + 3).to_u64() - 0x7c00
+    assert std.bytes.load_u16_le(sector, gdtr) == 31
+    let table = std.bytes.load_u32_le(sector, gdtr + 2).to_u64() - 0x7c00
+    assert table % 8 == 0 && table + 32 == gdtr
+    assert std.bytes.load_u64_le(sector, table) == 0
+    assert sector[table + 13] == 0x9a && sector[table + 14] == 0xcf
+    assert sector[table + 21] == 0x92 && sector[table + 22] == 0xcf
+    assert sector[table + 29] == 0x9a && sector[table + 30] == 0xaf
+}
+
+test "relinking kernel main leaves the exported hardware addresses unchanged" {
+    let symbols = pc_symbols()
+    let other = pc_generate(0x4ffff)
+    let code = pc_entry(0x4ffff)
+    assert code.len() <= 4096
+    assert code.len() == pc_entry(0x11000).len()
+    for entry in symbols.entries() {
+        assert entry.1 >= 0x10000 && entry.1 < 0x10000 + code.len()
+        assert other.exports.get(entry.0)? == entry.1
+    }
+    for name in ["port_in", "port_out", "vga_put", "cpu_reset", "cpu_poweroff", "usable_kib",
+                 "timer_ticks", "timer_init", "timer_wait", "memset", "memcpy", "memmove"] {
+        assert symbols.contains(name)
+    }
+    assert std.bytes.find(code, 0, code.len(), [0xb8, 255, 255, 4, 0, 255, 0xd0]) < code.len()
+}
+
+test "the interrupt table covers all vectors and leaves the counter separate" {
+    let p = pc_generate(0x11000)
+    let at = (p.labels.get("idtr") ?? 0) - p.base
+    let code = pc_resolve(move p)
+    assert std.bytes.load_u16_le(code, at) == 256 * 16 - 1
+    assert std.bytes.load_u64_le(code, at + 2) == PC_IDT
+    assert PC_IDT >= 0x200000 && PC_IDT + 4096 <= PC_TICKS
+    assert PC_TICKS % 8 == 0 && PC_TICKS + 8 <= 0x300000
+}

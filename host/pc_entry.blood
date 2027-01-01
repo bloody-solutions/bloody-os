@@ -1,0 +1,90 @@
+namespace host
+
+priv fn pc_entry(main_addr: u64) -> Vec<u8> {
+    pc_resolve(pc_generate(main_addr))
+}
+
+// The call target is a fixed-width immediate so it cannot change the layout.
+priv fn pc_symbols() -> Map<str, u64> {
+    let p = pc_generate(0x11000)
+    move p.exports
+}
+
+priv fn pc_generate(main_addr: u64) -> Pc {
+    assert main_addr >= 0x11000 && main_addr < 0x50000
+    let p = pc_new(0x10000)
+    p.set(PC_A, 0x10, 16)
+    for selector in [3u8, 0, 2, 4, 5] { p.segment(selector) }
+    p.set(PC_SP, 0x7c00)
+    p.forward()
+    pc_paging(mut p)
+    p.place("long")
+    p.set(PC_SP, 0x800000)
+    p.clear_reg(PC_BP)
+    p.byte(0xdb) // FNINIT
+    p.byte(0xe3)
+    p.byte(0x0f) // LDMXCSR
+    p.byte(0xae)
+    p.byte(0x15)
+    p.ref_to("mxcsr", 4, true)
+    p.set(PC_DI, 0x100000)
+    p.set(PC_C, 0x100000 / 4) // zero the BSS reservation
+    p.clear_reg(PC_A)
+    p.fill(32)
+    p.set(PC_A, main_addr)
+    p.reg(0xff, PC_A, 2) // indirect call through RAX
+    p.jump("cpu_stop")
+    p.align(4)
+    p.place("mxcsr")
+    p.dword(0x1f80)
+    pc_devices(mut p)
+    pc_runtime(mut p)
+    pc_timer(mut p)
+    pc_faults(mut p)
+    assert p.code.len() <= 4096
+    move p
+}
+
+priv fn pc_page_pointer(mut p: Pc, base: u64, next: u64) {
+    p.byte(0xc7)
+    p.byte(5)
+    p.dword(base)
+    p.dword(next | 3) // present and writable
+}
+
+priv fn pc_paging(mut p: Pc) {
+    // Identity-map one GiB using 512 two-MiB pages.
+    p.clear_reg(PC_A)
+    p.set(PC_DI, 0x1000)
+    p.set(PC_C, 3 * 4096 / 4)
+    p.fill(32)
+    pc_page_pointer(mut p, 0x1000, 0x2000)
+    pc_page_pointer(mut p, 0x2000, 0x3000)
+    p.set(PC_DI, 0x3000)
+    p.set(PC_A, 0x83)
+    p.set(PC_C, 512)
+    p.place("page")
+    p.byte(0x89) // low dword of the page entry at EDI
+    p.byte(7)
+    p.arithmetic(PC_ADD, PC_A, 0x200000)
+    p.arithmetic(PC_ADD, PC_DI, 8)
+    p.repeat("page")
+    p.control(4, false)
+    p.arithmetic(PC_OR, PC_A, 0x620) // PAE, OSFXSR and OSXMMEXCPT
+    p.control(4, true)
+    p.set(PC_A, 0x1000)
+    p.control(3, true)
+    p.set(PC_C, 0xc0000080) // EFER
+    p.byte(0x0f)
+    p.byte(0x32) // read MSR
+    p.arithmetic(PC_OR, PC_A, 0x100)
+    p.byte(0x0f)
+    p.byte(0x30) // write MSR
+    p.control(0, false)
+    p.arithmetic(PC_AND, PC_A, 0xfffffff3) // clear EM and TS
+    p.arithmetic(PC_OR, PC_A, 0x80000022) // paging, NE and MP
+    p.control(0, true)
+    p.byte(0xea)
+    p.ref_to("long", 4)
+    p.word(0x18)
+}

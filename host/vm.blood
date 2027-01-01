@@ -1,0 +1,65 @@
+namespace host
+
+priv fn vm_args(mode: str, bundled: bool) -> Vec<str> fails { Invalid } {
+    let source = if bundled { "boot" } else { "build" }
+    let disk = "file=$source/bloody-os.img,format=raw,if=ide,snapshot=on"
+    let args: Vec<str> = ["-machine", "pc", "-m", "64M", "-nic", "none",
+        "-monitor", "none", "-drive", move disk, "-boot", "c"]
+    if mode == "window" {
+        args.append_move(["-serial", "none"])
+    } else if mode == "run" {
+        args.append_move(["-display", "none", "-chardev", "stdio,id=console,signal=off",
+            "-serial", "chardev:console"])
+    } else {
+        fail Invalid { message: "Choose run or window." }
+    }
+    move args
+}
+
+priv fn launch(mode: str, bundled: bool)
+    needs { std.sys.Env, std.sys.Process } fails { Invalid, std.sys.IoError } {
+    run(vm_exe(), vm_args(mode, bundled)?)?
+}
+
+priv fn smoke() needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("build/bloody-os.img", 1048576)?
+    if bytes.len() != 1048576 || bytes.view_of()[510] != 0x55 || bytes.view_of()[511] != 0xaa {
+        fail Invalid { message: "Expected a 1 MiB disk with a BIOS signature." }
+    }
+    let child = vm_start(vm_args("run", false)?)?
+    defer std.sys.IoChild.abort(move child)
+    let pending = ""
+    let prompt = "bloody-os > "
+    let _ = vm_expect(mut child, mut pending, "Bloody OS 0.1")?
+    let _ = vm_expect(mut child, mut pending, prompt)?
+    std.sys.Clock.sleep(std.time.millis(1150))
+    let steps: Vec<(str, str)> = [
+        ("info", "KiB usable    up "),
+        ("run demo", "= 42"),
+        ("write square 12 dup *", "Saved in RAM."),
+        ("run square", "= 144"),
+        ("eval 5 0 /", "Invalid program"),
+        ("eval 18446744073709551615 1 +", "Invalid program"),
+        ("cat square", "\n12 dup *"),
+        ("rm square", "Removed."),
+        ("cat square", "No such file."),
+        ("ls", "14 slots free"),
+        ("help", "Execute a saved program"),
+        ("echo hix\x08", "\nhi\n"),
+        ("eval 7 9 *", "= 63"),
+        ("write volatile text", "Saved in RAM."),
+        ("reboot", "Bloody OS 0.1"),
+        ("cat volatile", "No such file.")
+    ]
+    for (command, reply) in steps {
+        child.write_all("$command\n")?
+        let _ = vm_expect(mut child, mut pending, reply)?
+        let rest = vm_expect(mut child, mut pending, prompt)?
+        if command == "info" && rest.starts_with("0 s") {
+            fail Invalid { message: "The guest timer did not advance." }
+        }
+    }
+    vm_off(mut child, mut pending, "Powering off.\n")?
+    std.sys.Stdio.write_out("PASS  BIOS, timer, shell, files, programs, reboot and shutdown\n")?
+}

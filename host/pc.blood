@@ -1,0 +1,84 @@
+namespace host
+
+// A small x86 encoder. References are physical addresses or signed distances
+// from the first byte following an instruction. Both forms resolve in one pass.
+priv struct PcFix {
+    name: str
+    offset: u64
+    width: u64
+    relative: bool
+}
+
+pub struct Pc {
+    priv base: u64
+    priv code: Vec<u8>
+    priv labels: Map<str, u64>
+    priv exports: Map<str, u64>
+    priv pending: Vec<PcFix>
+}
+
+priv fn pc_new(base: u64) -> Pc {
+    Pc { base, code: [], labels: Map.new(), exports: Map.new(), pending: [] }
+}
+
+pub fn Pc.byte(mut p: Pc, n: u8) { p.code.push(n) }
+
+pub fn Pc.number(mut p: Pc, n: u64, width: u64) {
+    for i in 0..width { p.byte(((n >> (8 * i)) & 255).to_u8()) }
+}
+
+pub fn Pc.word(mut p: Pc, n: u64) {
+    assert n < 65536
+    p.number(n, 2)
+}
+
+pub fn Pc.dword(mut p: Pc, n: u64) {
+    assert n < 4294967296
+    p.number(n, 4)
+}
+
+pub fn Pc.place(mut p: Pc, name: str) {
+    assert !p.labels.contains(name)
+    p.labels.insert(name.clone(), p.base + p.code.len())
+}
+
+pub fn Pc.symbol(mut p: Pc, name: str) {
+    p.place(name)
+    p.exports.insert(name.clone(), p.base + p.code.len())
+}
+
+pub fn Pc.ref_to(mut p: Pc, name: str, width: u64, relative: bool = false) {
+    assert width == 1 || width == 2 || width == 4
+    p.pending.push(PcFix { name: name.clone(), offset: p.code.len(), width, relative })
+    p.number(0, width)
+}
+
+pub fn Pc.text(mut p: Pc, name: str, value: str) {
+    p.place(name)
+    for i in 0..value.len() { p.byte(value.byte(i)) }
+    p.byte(0)
+}
+
+pub fn Pc.align(mut p: Pc, size: u64) {
+    while (p.base + p.code.len()) % size != 0 { p.byte(0) }
+}
+
+priv fn pc_resolve(move p: Pc) -> Vec<u8> {
+    let code = move p.code
+    for fix in p.pending {
+        let target = p.labels.get(fix.name) ?? 0
+        assert target >= p.base
+        let modulus = 1u64 << (fix.width * 8)
+        let encoded = target
+        if fix.relative {
+            let from = p.base + fix.offset + fix.width
+            assert target + modulus / 2 >= from && target < from + modulus / 2
+            encoded = (target + modulus - from) % modulus
+        }
+        assert encoded < modulus
+        for i in 0..fix.width {
+            code[fix.offset + i] = ((encoded >> (8 * i)) & 255).to_u8()
+        }
+    }
+    move code
+}

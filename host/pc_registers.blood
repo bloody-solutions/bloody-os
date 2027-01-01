@@ -1,0 +1,70 @@
+namespace host
+
+// Low three bits of the register number, shared by all three CPU modes.
+priv const PC_A: u8 = 0
+priv const PC_C: u8 = 1
+priv const PC_D: u8 = 2
+priv const PC_B: u8 = 3
+priv const PC_SP: u8 = 4
+priv const PC_BP: u8 = 5
+priv const PC_SI: u8 = 6
+priv const PC_DI: u8 = 7
+
+// Integer operation codes for x86 group 1.
+priv const PC_ADD: u8 = 0
+priv const PC_OR: u8 = 1
+priv const PC_AND: u8 = 4
+priv const PC_CMP: u8 = 7
+
+pub fn Pc.real(p: Pc) -> bool { p.base == 0x7c00 }
+
+pub fn Pc.size(mut p: Pc, bits: u64) {
+    if bits == 64 { p.byte(0x48) }
+    else if (p.real() && bits == 32) || (!p.real() && bits == 16) { p.byte(0x66) }
+}
+
+pub fn Pc.set(mut p: Pc, reg: u8, value: u64, bits: u64 = 32) {
+    p.size(bits)
+    let opcode: u8 = if bits == 8 { 0xb0 } else { 0xb8 }
+    p.byte(opcode + reg)
+    assert bits < 64 && value < (1u64 << bits)
+    p.number(value, bits / 8)
+}
+
+pub fn Pc.address(mut p: Pc, reg: u8, name: str) {
+    p.byte(0xb8 + reg)
+    p.ref_to(name, if p.real() { 2 } else { 4 })
+}
+
+pub fn Pc.reg(mut p: Pc, opcode: u8, dest: u8, src: u8, bits: u64 = 32) {
+    p.size(bits)
+    p.byte(opcode)
+    p.byte(0xc0 + 8 * src + dest)
+}
+
+pub fn Pc.clear_reg(mut p: Pc, reg: u8, bits: u64 = 32) {
+    p.reg(0x31, reg, reg, bits)
+}
+
+pub fn Pc.arithmetic(mut p: Pc, op: u8, reg: u8, n: u64, bits: u64 = 32) {
+    p.size(bits)
+    if reg == PC_A {
+        p.byte(op * 8 + if bits == 8 { 4 } else { 5 })
+    } else {
+        p.byte(if bits == 8 { 0x80 } else { 0x81 })
+        p.byte(0xc0 + op * 8 + reg)
+    }
+    assert bits <= 32 && n < (1u64 << bits)
+    p.number(n, bits / 8)
+}
+
+pub fn Pc.segment(mut p: Pc, segment: u8) {
+    p.reg(0x8e, PC_A, segment, if p.real() { 16 } else { 32 })
+}
+
+pub fn Pc.control(mut p: Pc, number: u8, write: bool) {
+    p.byte(0x0f)
+    p.reg(if write { 0x22 } else { 0x20 }, PC_A, number, if p.real() { 16 } else { 32 })
+}
+
+pub fn Pc.reg_pair(mut p: Pc, dest: u8, src: u8) { p.reg(0x89, dest, src, 64) }

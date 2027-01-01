@@ -1,0 +1,97 @@
+namespace host
+
+priv fn pc_copy_bytes(mut p: Pc) {
+    p.byte(0xf3)
+    p.byte(0xa4)
+}
+
+// The C ABI returns the original destination. LEA with scale one computes
+// the last address without touching memory, including on an empty range.
+priv fn pc_last(mut p: Pc, base: u8) {
+    p.size(64)
+    p.byte(0x8d)
+    p.byte(0x44 + 8 * base)
+    p.byte(PC_D * 8 + base)
+    p.byte(0xff)
+}
+
+priv fn pc_runtime(mut p: Pc) {
+    p.symbol("memset")
+    p.byte(0x50 + PC_DI) // save destination
+    p.reg(0x89, PC_A, PC_SI)
+    p.reg_pair(PC_C, PC_D)
+    p.fill(8)
+    p.byte(0x58 + PC_A)
+    p.ret()
+
+    p.symbol("memmove")
+    p.reg_pair(PC_A, PC_DI)
+    p.reg(0x29, PC_A, PC_SI, 64)
+    p.reg(0x39, PC_A, PC_D, 64) // unsigned distance >= length
+    p.branch(PC_ABOVE_EQ, "memcpy")
+    p.reg_pair(PC_A, PC_DI)
+    p.reg_pair(PC_C, PC_D)
+    pc_last(mut p, PC_DI)
+    pc_last(mut p, PC_SI)
+    p.byte(0xfd) // backward through overlap
+    pc_copy_bytes(mut p)
+    p.forward()
+    p.ret()
+
+    p.symbol("memcpy")
+    p.reg_pair(PC_A, PC_DI)
+    p.reg_pair(PC_C, PC_D)
+    pc_copy_bytes(mut p)
+    p.ret()
+}
+
+priv fn pc_faults(mut p: Pc) {
+    for name in ["bounds", "bounds_check", "assertion_failed", "overflow_among",
+                 "integer_overflow", "divide_by_zero", "division_by_zero"] {
+        p.symbol("__blood_trap_$name")
+    }
+    p.disable()
+    p.forward()
+    p.set(PC_DI, 0xb8000)
+    p.set(PC_A, 0x4f20)
+    p.set(PC_C, 80)
+    p.fill(16)
+    p.set(PC_DI, 0xb8000)
+    p.address(PC_SI, "bad_check")
+    p.place("display")
+    p.byte(0xac)
+    p.arithmetic(PC_CMP, PC_A, 13, 8)
+    p.branch(PC_EQUAL, "report")
+    p.size(16)
+    p.byte(0xab)
+    p.jump("display")
+    p.place("report")
+    p.address(PC_SI, "bad_check")
+    p.jump("serial")
+
+    p.place("fault")
+    p.disable()
+    p.forward()
+    p.address(PC_SI, "bad_cpu")
+    p.place("serial")
+    p.byte(0x80) // check for a terminating zero at RSI
+    p.byte(0x3e)
+    p.byte(0)
+    p.branch(PC_EQUAL, "cpu_stop", true)
+    p.set(PC_D, 0x3fd)
+    p.set(PC_C, 65536)
+    p.place("wait_tx")
+    p.byte(0xec)
+    p.arithmetic(PC_AND, PC_A, 0x20, 8)
+    p.branch(PC_NOT_EQ, "send")
+    p.pause()
+    p.repeat("wait_tx")
+    p.jump("cpu_stop")
+    p.place("send")
+    p.set(PC_D, 0x3f8)
+    p.byte(0xac)
+    p.byte(0xee)
+    p.jump("serial")
+    p.text("bad_check", "Bloody OS halted after a Blood runtime check failed.\r\n")
+    p.text("bad_cpu", "Bloody OS halted after a CPU fault.\r\n")
+}

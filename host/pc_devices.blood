@@ -1,0 +1,83 @@
+namespace host
+
+// Absolute 64-bit load, store or increment through a SIB with no base/index.
+priv fn pc_physical(mut p: Pc, opcode: u8, address: u64) {
+    p.size(64)
+    p.byte(opcode)
+    p.byte(4)
+    p.byte(0x25)
+    p.dword(address)
+}
+
+priv fn pc_load_idt(mut p: Pc, name: str) {
+    p.byte(0x0f)
+    p.byte(0x01)
+    p.byte(0x1d)
+    p.ref_to(name, 4, true)
+}
+
+priv fn pc_devices(mut p: Pc) {
+    p.symbol("port_in")
+    p.reg(0x89, PC_D, PC_DI, 16)
+    p.clear_reg(PC_A)
+    p.byte(0xec) // input byte from DX
+    p.ret()
+    p.symbol("port_out")
+    p.reg(0x89, PC_D, PC_DI, 16)
+    p.byte(0x40) // REX selects SIL instead of DH
+    p.reg(0x88, PC_A, PC_SI, 8)
+    p.byte(0xee) // output byte to DX
+    p.ret()
+
+    p.symbol("vga_put")
+    p.byte(0x0f)
+    p.reg(0xb7, PC_DI, PC_DI) // zero extend DI
+    p.arithmetic(PC_CMP, PC_DI, 80 * 25)
+    p.branch(PC_ABOVE_EQ, "skip")
+    p.size(16)
+    p.byte(0x89)
+    p.byte(4 + PC_SI * 8)
+    p.byte(0x40 + PC_DI * 8 + 5) // scale RDI by two
+    p.dword(0xb8000)
+    p.place("skip")
+    p.ret()
+
+    p.symbol("usable_kib")
+    pc_physical(mut p, 0x8b, 0x518)
+    p.reg(0xc1, PC_A, 5, 64)
+    p.byte(10)
+    p.ret()
+
+    p.symbol("cpu_stop")
+    p.disable()
+    p.stop()
+    p.jump("cpu_stop")
+
+    p.symbol("cpu_reset")
+    p.disable()
+    p.set(PC_C, 65536)
+    p.place("busy")
+    p.input(0x64)
+    p.arithmetic(PC_AND, PC_A, 2, 8)
+    p.branch(PC_EQUAL, "pulse")
+    p.pause()
+    p.repeat("busy")
+    p.jump("fallback")
+    p.place("pulse")
+    p.set(PC_A, 0xfe, 8) // i8042 pulse reset
+    p.output(0x64)
+    p.place("fallback")
+    pc_load_idt(mut p, "empty")
+    p.byte(0xcc) // triple fault if no controller responds
+    p.jump("cpu_stop")
+    p.place("empty")
+    p.word(0)
+    p.number(0, 8)
+
+    p.symbol("cpu_poweroff")
+    p.set(PC_D, 0x604, 16) // QEMU PC ACPI PM1a
+    p.set(PC_A, 0x2000, 16)
+    p.size(16)
+    p.byte(0xef)
+    p.jump("cpu_stop")
+}

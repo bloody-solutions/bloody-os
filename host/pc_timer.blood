@@ -1,0 +1,88 @@
+namespace host
+
+priv const PC_IDT: u64 = 0x200000
+priv const PC_TICKS: u64 = PC_IDT + 4096
+priv const PC_IRQ: u64 = 0x20
+
+priv fn pc_pic(mut p: Pc, port: u8, value: u64) {
+    p.set(PC_A, value, 8)
+    p.output(port)
+    p.output(0x80) // leave one I/O cycle between controller writes
+}
+
+priv fn pc_controllers(mut p: Pc) {
+    pc_pic(mut p, 0x20, 0x11)
+    pc_pic(mut p, 0xa0, 0x11)
+    pc_pic(mut p, 0x21, PC_IRQ)
+    pc_pic(mut p, 0xa1, PC_IRQ + 8)
+    pc_pic(mut p, 0x21, 4) // slave on IRQ2
+    pc_pic(mut p, 0xa1, 2)
+    pc_pic(mut p, 0x21, 1)
+    pc_pic(mut p, 0xa1, 1)
+    pc_pic(mut p, 0xa1, 255)
+    pc_pic(mut p, 0x21, 255)
+
+    let reload = (1193182u64 + 50) / 100
+    p.set(PC_A, 0x34, 8) // PIT channel zero rate generator
+    p.output(0x43)
+    p.set(PC_A, reload & 255, 8)
+    p.output(0x40)
+    p.set(PC_A, reload >> 8, 8)
+    p.output(0x40)
+    pc_pic(mut p, 0x21, 0xfe) // IRQ0 only
+}
+
+priv fn pc_timer(mut p: Pc) {
+    p.symbol("timer_init")
+    p.disable()
+    p.clear_reg(PC_A)
+    pc_physical(mut p, 0x89, PC_TICKS)
+    p.set(PC_DI, PC_IDT)
+    p.clear_reg(PC_C)
+    p.place("gate")
+    p.address(PC_A, "fault")
+    p.arithmetic(PC_CMP, PC_C, PC_IRQ)
+    p.branch(PC_NOT_EQ, "selected")
+    p.address(PC_A, "tick")
+    p.place("selected")
+    // Each 16-byte gate uses selector 0x18 and a present interrupt gate.
+    p.byte(0x66)
+    p.byte(0xab) // store low word, advance RDI
+    p.reg(0xc1, PC_A, 5)
+    p.byte(16)
+    p.reg(0x89, PC_D, PC_A)
+    p.set(PC_A, 0x8e000018)
+    p.byte(0xab)
+    p.reg(0x89, PC_A, PC_D)
+    p.size(16)
+    p.byte(0xab)
+    p.clear_reg(PC_A)
+    p.size(64)
+    p.byte(0xab)
+    p.arithmetic(PC_ADD, PC_C, 1)
+    p.arithmetic(PC_CMP, PC_C, 256)
+    p.branch(PC_BELOW, "gate")
+    pc_load_idt(mut p, "idtr")
+    pc_controllers(mut p)
+    p.enable()
+    p.ret()
+
+    p.place("tick")
+    p.byte(0x50) // save RAX
+    pc_physical(mut p, 0xff, PC_TICKS)
+    p.set(PC_A, PC_IRQ, 8)
+    p.output(0x20) // EOI
+    p.byte(0x58)
+    p.size(64)
+    p.byte(0xcf) // IRETQ
+
+    p.symbol("timer_ticks")
+    pc_physical(mut p, 0x8b, PC_TICKS)
+    p.ret()
+    p.symbol("timer_wait")
+    p.stop()
+    p.ret()
+    p.place("idtr")
+    p.word(4095)
+    p.number(PC_IDT, 8)
+}

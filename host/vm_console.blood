@@ -1,0 +1,52 @@
+namespace host
+
+priv fn vm_exe() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("QEMU") ?? "qemu-system-x86_64"
+}
+
+// Keep unconsumed output across reads. A single pipe read may include a
+// partial reply, an entire prompt or both. Normalise CRLF from the serial port.
+priv fn vm_expect(mut child: std.sys.IoChild, mut pending: str, marker: str) -> str
+    needs { std.sys.Clock, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let timer = std.time.Timer.start()
+    let budget: u64 = 30000000000
+    let chunk = std.bytes.Bytes.new()
+    loop {
+        if (try pending.find(marker)) is .Ok(index) {
+            let end = index + marker.len()
+            let reply = pending[0..end].clone()
+            pending = pending[end..pending.len()].clone()
+            return move reply
+        }
+        let elapsed = timer.elapsed_ns()
+        if elapsed >= budget || pending.len() > 1048576 {
+            fail Invalid { message: "No prompt or reply matching '$marker'." }
+        }
+        chunk.clear()
+        let count = child.read_stdout_within(mut chunk, budget - elapsed) ?? {
+            fail Invalid { message: "Serial read failed or timed out waiting for '$marker'." }
+        }
+        if count == 0 { fail Invalid { message: "Guest stopped before '$marker'." } }
+        std.sys.Stdio.write_out(chunk.view_of())?
+        let text = chunk.to_str() ?? fail Invalid { message: "Invalid serial output." }
+        pending.push(text.replace("\r", ""))
+    }
+}
+
+priv fn vm_start(args: Vec<str>) -> std.sys.IoChild
+    needs { std.sys.Env, std.sys.Process } fails { Invalid } {
+    let cmd = std.sys.command(vm_exe())
+    cmd.args = args.clone()
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stderr = .Inherit
+    std.sys.spawn_io(cmd, opts) ?? fail Invalid { message: "Failed to start QEMU. Check QEMU and PATH." }
+}
+
+priv fn vm_off(mut child: std.sys.IoChild, mut pending: str, goodbye: str)
+    needs { std.sys.Clock, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    child.write_all("off\n")?
+    let _ = vm_expect(mut child, mut pending, goodbye)?
+    if child.wait_within(8000000000)? != .Some(std.sys.Exit.Code { code: 0 }) {
+        fail Invalid { message: "Guest failed to shut down cleanly." }
+    }
+}

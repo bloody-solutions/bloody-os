@@ -1,0 +1,12 @@
+namespace host
+
+test "BIOS boot uses a snapshot and disables the network" {
+    let console = vm_args("run", true)?
+    assert console.contains("file=boot/bloody-os.img,format=raw,if=ide,snapshot=on")
+    assert console.contains("stdio,id=console,signal=off")
+    assert std.text.join(console, " ").contains("-nic none")
+    let window = vm_args("window", false)?
+    assert window.contains("file=build/bloody-os.img,format=raw,if=ide,snapshot=on")
+    assert std.text.join(window, " ").contains("-serial none")
+    assert (try vm_args("unexpected", true)).is_err()
+}

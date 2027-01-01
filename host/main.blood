@@ -1,0 +1,29 @@
+namespace host
+
+priv fn dispatch(args: Vec<str>)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { Invalid, std.sys.IoError } {
+    let usage = Invalid { message: "Use disk, run, window, bundled, vga, smoke, verify, checksum or benchmark." }
+    if args.len() != 1 { fail usage }
+    match args[0] {
+        "disk" => os_disk()?
+        "run" | "window" => launch(args[0], false)?
+        "bundled" => launch("run", true)?
+        "vga" => launch("window", true)?
+        "smoke" => smoke()?
+        "verify" => verify()?
+        "checksum" => std.sys.Stdio.write_out(hash_image("build/bloody-os.img")?)?
+        "benchmark" => benchmark()?
+        _ => fail usage
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    try {
+        dispatch(std.os.args())?
+        0
+    } catch {
+        Invalid { message } => { std.sys.Stdio.eprintln("Bloody OS: $message"); 1 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("Bloody OS: $path ($kind)"); 1 }
+    }
+}

@@ -1,0 +1,50 @@
+namespace host
+
+priv fn hash_image(path: str) -> str needs { std.sys.Fs } fails { Invalid, std.sys.IoError } {
+    let image = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+    if image.len() != 1048576 || std.bytes.load_u16_le(image.view_of(), 510) != 0xaa55 {
+        fail Invalid { message: "Invalid BIOS disk." }
+    }
+    let hex = std.enc.hex_32(std.crypto.sha256(image.view_of()))
+    "$hex  $path\n"
+}
+
+priv fn verify() needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let record = std.sys.Fs.read_regular_bounded_nofollow("SHA256SUMS", 256)?
+    let line = hash_image("boot/bloody-os.img")?
+    if std.bytes.cmp(record.view_of(), line) != .Equal { fail Invalid { message: "Disk checksum mismatch." } }
+    std.sys.Stdio.write_out(line)?
+}
+
+// Compare complete file checksum commands, including process startup and I/O.
+priv fn benchmark()
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+    fails { Invalid, std.sys.IoError } {
+    let ours = std.sys.command(std.sys.Process.self_path()?)
+    ours.args = ["checksum"]
+    let reference = std.sys.command("sha256sum")
+    reference.args = ["build/bloody-os.img"]
+    let expected = std.bytes.of_str(hash_image("build/bloody-os.img")?)
+    let commands = [ours, reference]
+    let samples: Vec<Vec<u64>> = [[], []]
+    for pair in 0..21u64 {
+        for turn in 0..2u64 {
+            let which = (pair + turn) % 2
+            let timer = std.time.Timer.start()
+            let out = std.sys.run_bytes(commands[which], 1024)?
+            let elapsed = timer.elapsed_ns()
+            if out.truncated || out.status != (std.sys.Exit.Code { code: 0 }) || out.stdout != expected {
+                fail Invalid { message: "Unexpected output from ${commands[which].program}." }
+            }
+            if pair > 0 { samples[which].push(elapsed) }
+        }
+    }
+    let report = "tool,median_ns,min_ns,max_ns,disk_bytes\n"
+    for i in 0..2u64 {
+        samples[i].sort()
+        let med = (samples[i][9]+samples[i][10])/2
+        let name = if i == 0 { "blood" } else { "sha256sum" }
+        report.push("$name,$med,${samples[i][0]},${samples[i][19]},1048576\n")
+    }
+    std.sys.Stdio.write_out(report)?
+}

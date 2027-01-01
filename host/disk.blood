@@ -1,0 +1,82 @@
+namespace host
+
+// The BIOS reads 512 sectors at 64 KiB. Reserve the first page for the
+// processor transition, interrupt handlers and the Blood runtime primitives.
+priv const ENTRY: u64 = 0x10000
+priv const TEXT: u64 = 0x11000
+priv const LIMIT: u64 = 0x50000
+
+priv fn place(mut disk: Vec<u8>, at: u64, data: [u8]) fails { Invalid } {
+    if at > disk.len() || data.len > disk.len() - at {
+        fail Invalid { message: "Disk write outside image." }
+    }
+    for i in 0..data.len { disk[at+i] = data[i] }
+}
+
+priv fn boot_image(elf: [u8]) -> Vec<u8> fails { Invalid } {
+    let bad = Invalid { message: "Invalid freestanding kernel layout." }
+    if elf.len < 64 || std.bytes.load_u32_le(elf, 0) != 0x464c457f ||
+        elf[4] != 2 || elf[5] != 1 || std.bytes.load_u16_le(elf, 16) != 2 ||
+        std.bytes.load_u16_le(elf, 18) != 62 || std.bytes.load_u16_le(elf, 54) != 56 { fail bad }
+    let entry = std.bytes.load_u64_le(elf, 24)
+    let table = std.bytes.load_u64_le(elf, 32)
+    let count = std.bytes.load_u16_le(elf, 56).to_u64()
+    if table > elf.len || count > (elf.len-table)/56 { fail bad }
+    let disk = Vec.filled<u8>(1048576, 0)
+    let start = pc_boot()
+    if start.len() != 512 || std.bytes.load_u16_le(start, 510) != 0xaa55 { fail bad }
+    place(mut disk, 0, start)?
+    let seen = false
+    let end = TEXT
+    for i in 0..count {
+        let p = table + 56*i
+        let kind = std.bytes.load_u32_le(elf, p)
+        if kind == 2 || kind == 3 || kind == 7 { fail bad }
+        if kind != 1 { continue }
+        let flags = std.bytes.load_u32_le(elf, p+4)
+        let file = std.bytes.load_u64_le(elf, p+8)
+        let address = std.bytes.load_u64_le(elf, p+16)
+        let size = std.bytes.load_u64_le(elf, p+32)
+        let memory = std.bytes.load_u64_le(elf, p+40)
+        if std.bytes.load_u64_le(elf, p+24) != address || memory < size ||
+            file > elf.len || size > elf.len-file { fail bad }
+        // GNU ld maps its ELF headers below the text. Do not copy that mapping.
+        if file == 0 && flags == 4 && address <= ENTRY && memory <= TEXT-address { continue }
+        if size == 0 && address >= 0x100000 && address <= 0x200000 && memory <= 0x200000-address { continue }
+        if address < end || address > LIMIT || memory > LIMIT-address { fail bad }
+        end = address+memory
+        if flags & 1 != 0 && entry >= address && entry < address+size { seen = true }
+        place(mut disk, 512+address-ENTRY, elf[file..file+size])?
+    }
+    if !seen { fail bad }
+    let code = pc_entry(entry)
+    if code.len() > TEXT-ENTRY || code.is_empty() { fail bad }
+    place(mut disk, 512, code)?
+    move disk
+}
+
+priv fn os_disk() needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Invalid, std.sys.IoError } {
+    let objects = lower_all()?
+    let args: Vec<str> = ["-m", "elf_x86_64", "-nostdlib", "--build-id=none", "-e", "bloody_os_main",
+        "-Ttext", "0x11000", "-Tbss", "0x100000", "-o", "build/kernel.elf"]
+    let symbols = pc_symbols()
+    let names = symbols.keys()
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    for name in names {
+        let addr = symbols.get(name) ?? 0
+        if addr < ENTRY || addr >= TEXT { fail Invalid { message: "Invalid symbol $name." } }
+        args.push("--defsym=$name=$addr")
+    }
+    for obj in objects { args.push(obj.clone()) }
+    run("ld", args)?
+    let elf = std.sys.Fs.read_regular_bounded_nofollow("build/kernel.elf", 8388608)?
+    let disk = boot_image(elf.view_of())?
+    std.sys.Fs.write_atomic("build/bloody-os.img", disk)?
+}
+
+test "reject short kernels and disk writes past the end" {
+    let data: Vec<u8> = [0, 0, 0]
+    assert (try boot_image(data)).is_err()
+    assert (try place(mut data, 3, b"z")).is_err()
+    assert (try place(mut data, std.u64.MAX, b"z")).is_err()
+}

@@ -1,0 +1,68 @@
+namespace host
+
+// Blood 0.0.30 emits the hosted entry and its diagnostic names together.
+// Keep only constant definitions. No system startup or hosted runtime is linked.
+priv fn lower(source: str, names: bool, mut found: u64) -> str fails { Invalid } {
+    let output = ""
+    let prefix = r#"define hidden fastcc i8 @blood$bloody_os_bloody_os.main$"#
+    for line in source.split("\n") {
+        if names && !(line.starts_with("target ") || (line.starts_with("@.fn_") && line.contains(" = hidden "))) {
+            continue
+        }
+        if line.starts_with(prefix) {
+            let suffix = line.split("()")
+            if suffix.len() != 2 || found != 0 { fail Invalid { message: "Invalid Blood main ABI." } }
+            // Export the no-argument entry directly, leaving its body and attributes intact.
+            output.push("define hidden i8 @bloody_os_main()${suffix[1]}\n")
+            found += 1
+        } else if line.starts_with("attributes #0 = {") {
+            output.push(line.replace("= {", "= { noredzone"))
+            output.push("\n")
+        } else {
+            output.push("$line\n")
+        }
+    }
+    move output
+}
+
+priv fn lower_all() -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process }
+    fails { Invalid, std.sys.IoError } {
+    let input = "build/ir"
+    if std.sys.Fs.exists(input)? { std.sys.Fs.remove_tree(input)? }
+    std.sys.Fs.make_dir_all("build/obj")?
+    run(std.sys.Env.var("BLOOD") ?? "blood", ["build", "--emit", "ir", "bloody_os.main", "-o", input.clone()])?
+    let modules: Vec<str> = []
+    let found: u64 = 0
+    for item in std.sys.Fs.list(input)? {
+        let name = item.name
+        let names = name.ends_with("-entry.ll")
+        let pieces = name.split("-shard_")
+        if !names && (pieces.len() != 2 || !name.ends_with(".ll") || pieces[1].starts_with("std_")) {
+            continue
+        }
+        let source = std.sys.Fs.read_text("$input/$name") ?? fail Invalid { message: "Cannot read $name." }
+        let file = "build/obj/$name"
+        let text = lower(source, names, mut found)?
+        std.sys.write_text(file, text)?
+        if std.sys.Env.var("LLVM_OBJECT") is .Some(driver) {
+            run(driver, [file.clone(), "$file.o"])?
+        } else {
+            let clang = std.sys.Env.var("CLANG") ?? (std.sys.Env.var("BLOOD_CC") ?? "clang")
+            run(clang, ["-x", "ir", "-c", "-O2", "-ffreestanding", "-mno-red-zone",
+                "-fno-stack-protector", "-fno-asynchronous-unwind-tables", file.clone(), "-o", "$file.o"])?
+        }
+        modules.push("$file.o")
+    }
+    if found != 1 { fail Invalid { message: "Expected the Blood 0.0.30 kernel entry." } }
+    modules.sort_by { a, b => std.text.cmp(a, b) }
+    move modules
+}
+
+test "exclude hosted startup and reject duplicate kernel entries" {
+    let found: u64 = 0
+    let sample = r#"define hidden fastcc i8 @blood$bloody_os_bloody_os.main$ab() #0 {"#
+    assert lower(sample, true, mut found)?.is_empty()
+    assert lower(sample, false, mut found)?.starts_with("define hidden i8 @bloody_os_main()")
+    assert (try lower(sample, false, mut found)).is_err()
+    assert lower("attributes #0 = { nounwind }", false, mut found)?.contains("noredzone")
+}

@@ -1,0 +1,59 @@
+namespace host
+
+priv const PC_BELOW: u8 = 2
+priv const PC_ABOVE_EQ: u8 = 3
+priv const PC_EQUAL: u8 = 4
+priv const PC_NOT_EQ: u8 = 5
+
+pub fn Pc.branch(mut p: Pc, condition: u8, name: str, near: bool = false) {
+    if near {
+        p.byte(0x0f)
+        p.byte(0x80 + condition)
+        p.ref_to(name, if p.real() { 2 } else { 4 }, true)
+    } else {
+        p.byte(0x70 + condition)
+        p.ref_to(name, 1, true)
+    }
+}
+
+pub fn Pc.jump(mut p: Pc, name: str) {
+    p.byte(0xe9)
+    p.ref_to(name, if p.real() { 2 } else { 4 }, true)
+}
+
+pub fn Pc.repeat(mut p: Pc, name: str) {
+    p.byte(0xe2)
+    p.ref_to(name, 1, true)
+}
+
+pub fn Pc.bios(mut p: Pc, interrupt: u8) {
+    p.byte(0xcd)
+    p.byte(interrupt)
+}
+
+pub fn Pc.input(mut p: Pc, port: u8) {
+    p.byte(0xe4)
+    p.byte(port)
+}
+
+pub fn Pc.output(mut p: Pc, port: u8) {
+    p.byte(0xe6)
+    p.byte(port)
+}
+
+pub fn Pc.disable(mut p: Pc) { p.byte(0xfa) }
+pub fn Pc.enable(mut p: Pc) { p.byte(0xfb) }
+pub fn Pc.forward(mut p: Pc) { p.byte(0xfc) }
+pub fn Pc.ret(mut p: Pc) { p.byte(0xc3) }
+pub fn Pc.stop(mut p: Pc) { p.byte(0xf4) }
+
+pub fn Pc.pause(mut p: Pc) {
+    p.byte(0xf3)
+    p.byte(0x90)
+}
+
+pub fn Pc.fill(mut p: Pc, bits: u64) {
+    p.size(bits)
+    p.byte(0xf3)
+    p.byte(if bits == 8 { 0xaa } else { 0xab })
+}

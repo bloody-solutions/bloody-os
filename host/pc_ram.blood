@@ -1,0 +1,54 @@
+namespace host
+
+// In real mode a ModR/M r/m of 6 selects a 16-bit direct address.
+priv fn pc_mem32(mut p: Pc, opcode: u8, field: u8, addr: u64) {
+    p.size(32)
+    p.byte(opcode)
+    p.byte(field * 8 + 6)
+    p.word(addr)
+}
+
+// BIOS returns one E820 range per call in ES:DI. Leave the sum of usable
+// lengths just beyond the reusable record. A missing map leaves zero.
+priv fn pc_memory_map(mut p: Pc) {
+    let smap = 0x534d4150u64
+    let record = 0x500u64
+    let total = record + 24
+    p.clear_reg(PC_A, 16)
+    p.segment(0)
+    p.clear_reg(PC_B)
+    pc_mem32(mut p, 0x89, PC_B, total)
+    pc_mem32(mut p, 0x89, PC_B, total + 4)
+
+    p.place("range")
+    p.set(PC_DI, record, 16)
+    pc_mem32(mut p, 0xc7, 0, record + 20)
+    p.dword(1)
+    p.set(PC_A, 0xe820)
+    p.set(PC_D, smap)
+    p.set(PC_C, 24)
+    p.bios(0x15)
+    p.branch(PC_BELOW, "enter")
+    p.arithmetic(PC_CMP, PC_A, smap)
+    p.branch(PC_NOT_EQ, "enter")
+    p.arithmetic(PC_CMP, PC_C, 20)
+    p.branch(PC_BELOW, "enter")
+    pc_mem32(mut p, 0x83, PC_CMP, record + 16)
+    p.byte(1) // ordinary RAM
+    p.branch(PC_NOT_EQ, "next")
+    p.arithmetic(PC_CMP, PC_C, 24)
+    p.branch(PC_BELOW, "usable")
+    p.byte(0xf6)
+    p.byte(6)
+    p.word(record + 20)
+    p.byte(1) // check the enabled bit on extended records
+    p.branch(PC_EQUAL, "next")
+    p.place("usable")
+    pc_mem32(mut p, 0x8b, PC_A, record + 8)
+    pc_mem32(mut p, 0x8b, PC_D, record + 12)
+    pc_mem32(mut p, 0x01, PC_A, total)
+    pc_mem32(mut p, 0x11, PC_D, total + 4) // ADC
+    p.place("next")
+    p.reg(0x85, PC_B, PC_B)
+    p.branch(PC_NOT_EQ, "range", true)
+}

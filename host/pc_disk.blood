@@ -1,0 +1,80 @@
+namespace host
+
+priv fn pc_drive(mut p: Pc, save: bool) {
+    p.byte(if save { 0x88 } else { 0x8a })
+    p.byte(0x16) // DL and byte at [drive]
+    p.ref_to("drive", 2)
+}
+
+priv fn pc_packet_op(mut p: Pc, action: u8, name: str, amount: u64) {
+    p.byte(0x81)
+    p.byte(action * 8 + 6)
+    p.ref_to(name, 2)
+    p.word(amount)
+}
+
+priv fn pc_read_kernel(mut p: Pc) {
+    pc_drive(mut p, false)
+    p.set(PC_B, 0x55aa, 16)
+    p.set(4, 0x41, 8) // AH, BIOS extension check
+    p.bios(0x13)
+    p.branch(PC_BELOW, "disk_error", true)
+    p.arithmetic(PC_CMP, PC_B, 0xaa55, 16)
+    p.branch(PC_NOT_EQ, "disk_error", true)
+    p.arithmetic(PC_AND, PC_C, 1, 16)
+    p.branch(PC_EQUAL, "disk_error", true)
+
+    // Eight 32 KiB transfers, each confined to a 64 KiB DMA window.
+    p.place("read")
+    p.byte(0xc7)
+    p.byte(0x06)
+    p.ref_to("blocks", 2)
+    p.word(64)
+    p.address(PC_SI, "packet")
+    pc_drive(mut p, false)
+    p.set(4, 0x42, 8)
+    p.bios(0x13)
+    p.branch(PC_BELOW, "disk_error", true)
+    pc_packet_op(mut p, PC_ADD, "sector", 64)
+    pc_packet_op(mut p, PC_ADD, "segment", 0x800)
+    pc_packet_op(mut p, PC_CMP, "segment", 0x5000)
+    p.branch(PC_BELOW, "read")
+}
+
+priv fn pc_disk_table(mut p: Pc) {
+    p.place("drive")
+    p.byte(0)
+    p.align(4)
+    p.place("packet")
+    p.word(16)
+    p.place("blocks")
+    p.word(64)
+    p.word(0) // offset relative to the segment
+    p.place("segment")
+    p.word(0x1000)
+    p.place("sector")
+    p.number(1, 8)
+}
+
+priv fn pc_boot_failure(mut p: Pc) {
+    p.place("cpu_error")
+    p.address(PC_SI, "cpu_error_text")
+    p.jump("show_error")
+    p.place("disk_error")
+    p.address(PC_SI, "disk_error_text")
+    p.place("show_error")
+    p.forward()
+    p.byte(0xac) // read one character and advance SI
+    p.reg(0x84, PC_A, PC_A, 8)
+    p.branch(PC_EQUAL, "stop")
+    p.set(PC_B, 7, 16)
+    p.set(4, 0x0e, 8) // BIOS teletype
+    p.bios(0x10)
+    p.jump("show_error")
+    p.place("stop")
+    p.disable()
+    p.stop()
+    p.jump("stop")
+    p.text("cpu_error_text", "Bloody OS needs an x86-64 CPU")
+    p.text("disk_error_text", "Bloody OS disk read failed")
+}

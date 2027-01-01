@@ -1,0 +1,15 @@
+namespace host
+
+priv struct Invalid { message: str }
+
+// Pass arguments directly, preserving the terminal for interactive QEMU.
+priv fn run(exe: str, args: Vec<str>) needs { std.sys.Process } fails { Invalid, std.sys.IoError } {
+    let cmd = std.sys.command(exe)
+    cmd.args = args.clone()
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true
+    })?
+    if std.sys.IoChild.wait(move child)? != (std.sys.Exit.Code { code: 0 }) {
+        fail Invalid { message: "$exe failed." }
+    }
+}

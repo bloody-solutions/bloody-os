@@ -1,0 +1,76 @@
+namespace host
+
+priv fn pc_boot() -> Vec<u8> {
+    let p = pc_new(0x7c00)
+    p.disable()
+    p.clear_reg(PC_A, 16)
+    p.segment(2) // SS
+    p.set(PC_SP, 0x7c00, 16)
+    p.segment(3) // DS
+    p.segment(0) // ES
+    p.forward()
+    pc_drive(mut p, true)
+    p.enable()
+    p.set(PC_A, 3, 16)
+    p.bios(0x10) // VGA text, 80 by 25
+    pc_feature_check(mut p)
+    pc_read_kernel(mut p)
+    pc_memory_map(mut p)
+    pc_protected_mode(mut p)
+    pc_boot_failure(mut p)
+    pc_disk_table(mut p)
+    pc_segments(mut p)
+    assert p.code.len() <= 510
+    while p.code.len() < 510 { p.byte(0) }
+    p.word(0xaa55)
+    pc_resolve(move p)
+}
+
+priv fn pc_cpuid(mut p: Pc) {
+    p.byte(0x0f)
+    p.byte(0xa2)
+}
+
+priv fn pc_feature_check(mut p: Pc) {
+    let leaf = 0x80000001u64
+    p.set(PC_A, leaf - 1)
+    pc_cpuid(mut p)
+    p.arithmetic(PC_CMP, PC_A, leaf)
+    p.branch(PC_BELOW, "cpu_error", true)
+    p.set(PC_A, leaf)
+    pc_cpuid(mut p)
+    p.arithmetic(PC_AND, PC_D, 1 << 29) // EDX long mode flag
+    p.branch(PC_EQUAL, "cpu_error", true)
+}
+
+priv fn pc_protected_mode(mut p: Pc) {
+    p.place("enter")
+    p.disable()
+    p.input(0x92) // A20 on, fast reset off
+    p.arithmetic(PC_OR, PC_A, 2, 8)
+    p.arithmetic(PC_AND, PC_A, 0xfe, 8)
+    p.output(0x92)
+    p.byte(0x0f)
+    p.byte(0x01)
+    p.byte(0x16) // LGDT with 16-bit direct displacement
+    p.ref_to("gdtr", 2)
+    p.control(0, false)
+    p.arithmetic(PC_OR, PC_A, 1)
+    p.control(0, true)
+    p.size(32)
+    p.byte(0xea) // far jump to 32-bit selector
+    p.dword(0x10000)
+    p.word(8)
+}
+
+priv fn pc_segments(mut p: Pc) {
+    p.align(8)
+    p.place("gdt")
+    p.number(0, 8)
+    p.number(0x00cf9a000000ffff, 8) // flat 32-bit code
+    p.number(0x00cf92000000ffff, 8) // flat data
+    p.number(0x00af9a000000ffff, 8) // 64-bit code
+    p.place("gdtr")
+    p.word(4 * 8 - 1)
+    p.ref_to("gdt", 4)
+}

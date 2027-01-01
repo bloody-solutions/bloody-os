@@ -9,6 +9,9 @@ VM = $(QEMU) -machine pc -m 64M -nic none -monitor none -drive file=$(DISK),form
 all: $(DISK)
 build:
 	mkdir -p $@
+build/boot.o: arch/bios.inc
+build/entry.o: arch/machine.inc
+build/timer.o: arch/fault.inc
 build/%.o: arch/%.S | build
 	as --64 -o $@ $<
 build/boot.bin: build/boot.o

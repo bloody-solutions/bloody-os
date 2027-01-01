@@ -32,7 +32,7 @@ The two programs print 42 and 144. Use `help` for the other commands. **Files di
 
 The [boot sector](arch/boot.S) checks for long mode, loads the kernel and reads the BIOS memory map. The [assembly entry](arch/entry.S) sets up page tables, a stack and SSE2. An interrupt table and a 100 Hz timer let the CPU sleep between polls.
 
-Blood handles [console output](main.blood), [keyboard and serial input](input.blood), the [shell](shell.blood), [RAM files](files.blood) and the [interpreter](program.blood).
+Blood handles [console output](console.blood), [keyboard and serial input](input.blood), the [shell](shell.blood) and its [commands](commands.blood), [RAM files](files.blood) and the [interpreter](program.blood).
 
 - Programs execute left to right with a stack of 16 unsigned 64-bit numbers. Use `+`, `-`, `*`, `/`, `%`, `dup`, `swap` and `drop`. Leave one result on the stack. Invalid input, zero divisors and arithmetic overflow return to the prompt.
 - The volume holds 16 files, including two examples. Names use up to 20 printable ASCII characters without spaces or slashes. The complete input line fits 192 bytes.

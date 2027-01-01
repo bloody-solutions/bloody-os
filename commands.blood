@@ -1,0 +1,78 @@
+namespace bloody_os
+
+priv fn command(mut s: Screen, mut disk: Volume, line: [u8]) needs { Machine } {
+    let start = skip_spaces(line, 0)
+    if start == line.len { return }
+    let end = word_end(line, start)
+    let cmd = line[start..end]
+    let arg = skip_spaces(line, end)
+    let tail = line[arg..line.len]
+    if program_word(cmd, "help") || program_word(cmd, "?") {
+        usage(mut s)
+    } else if program_word(cmd, "info") {
+        print(mut s, "Bloody OS 0.1    BIOS x86-64    ")
+        number(mut s, Machine.ram())
+        print(mut s, " KiB usable    up ")
+        number(mut s, Machine.ticks() / 100)
+        print(mut s, " s\n")
+    } else if program_word(cmd, "clear") {
+        clear(mut s)
+        serial(27)
+        serial(91)
+        serial(50)
+        serial(74)
+        serial(27)
+        serial(91)
+        serial(72)
+    } else if program_word(cmd, "echo") {
+        output(mut s, tail)
+        put(mut s, 10)
+    } else if program_word(cmd, "off") && tail.len == 0 {
+        print(mut s, "Powering off.\n")
+        Machine.poweroff()
+    } else if program_word(cmd, "reboot") && tail.len == 0 {
+        Machine.reset()
+    } else if program_word(cmd, "ls") {
+        let used: u64 = 0
+        for i in 0..16u64 {
+            if disk.lengths[i] > 0 {
+                used += 1
+                print(mut s, "  ")
+                output(mut s, disk.names[i][0..disk.lengths[i]])
+                print(mut s, "    ")
+                number(mut s, disk.sizes[i])
+                print(mut s, " bytes\n")
+            }
+        }
+        number(mut s, 16 - used)
+        print(mut s, " slots free\n")
+    } else if program_word(cmd, "write") {
+        let n = word_end(tail, 0)
+        let content = skip_spaces(tail, n)
+        if save(mut disk, tail[0..n], tail[content..tail.len]) {
+            print(mut s, "Saved in RAM.\n")
+        } else {
+            print(mut s, "Check the name (1 to 20 characters) and free slots.\n")
+        }
+    } else if program_word(cmd, "eval") {
+        run(mut s, tail)
+    } else if program_word(cmd, "run") || program_word(cmd, "cat") || program_word(cmd, "rm") {
+        let n = word_end(tail, 0)
+        if skip_spaces(tail, n) != tail.len { print(mut s, "Use a single name.\n"); return }
+        let .Some(i) = find_file(disk, tail[0..n]) else {
+            print(mut s, "No such file. Try ls.\n")
+            return
+        }
+        if program_word(cmd, "rm") {
+            erase(mut disk, i)
+            print(mut s, "Removed.\n")
+        } else if program_word(cmd, "run") {
+            run(mut s, disk.data[i][0..disk.sizes[i]])
+        } else {
+            output(mut s, disk.data[i][0..disk.sizes[i]])
+            put(mut s, 10)
+        }
+    } else {
+        print(mut s, "Unknown command. Type help.\n")
+    }
+}

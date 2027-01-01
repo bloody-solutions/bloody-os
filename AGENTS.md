@@ -1,0 +1,2 @@
+- Before starting work, read and follow the [Bloody Solutions guidelines](https://github.com/bloody-solutions/.github/blob/main/AGENTS.md).
+- If offline, use `AGENTS.md` from a local clone of `bloody-solutions/.github`.

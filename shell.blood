@@ -1,0 +1,142 @@
+namespace bloody_os
+
+priv fn skip_spaces(line: [u8], offset: u64) -> u64 {
+    let i = offset
+    while i < line.len && line[i] == 32 { i += 1 }
+    i
+}
+
+priv fn word_end(line: [u8], offset: u64) -> u64 {
+    let i = offset
+    while i < line.len && line[i] != 32 { i += 1 }
+    i
+}
+
+priv fn output(mut s: Screen, bytes: [u8]) needs { Machine } {
+    for c in bytes { put(mut s, c) }
+}
+
+priv fn run(mut s: Screen, code: [u8]) needs { Machine } {
+    if evaluate(code) is .Some(value) {
+        print(mut s, "= ")
+        number(mut s, value)
+        put(mut s, 10)
+    } else {
+        print(mut s, "Invalid program or arithmetic. Try eval 6 7 *\n")
+    }
+}
+
+priv fn usage(mut s: Screen) needs { Machine } {
+    s.colour = 11
+    print(mut s, "System\n")
+    s.colour = 7
+    print(mut s, "  info             Memory and time since boot\n")
+    print(mut s, "  clear            Clear the console\n")
+    print(mut s, "  reboot / off     Leave this session\n")
+    s.colour = 11
+    print(mut s, "RAM files    16 slots, cleared on restart\n")
+    s.colour = 7
+    print(mut s, "  ls               List files and sizes\n")
+    print(mut s, "  write NAME TEXT  Create or replace a file\n")
+    print(mut s, "  cat NAME         Read the file\n")
+    print(mut s, "  rm NAME          Delete the file\n")
+    s.colour = 11
+    print(mut s, "Programs    16 unsigned integer slots\n")
+    s.colour = 7
+    print(mut s, "  eval 5 dup *     Square a number. Try + - * / % dup swap drop\n")
+    print(mut s, "  run demo         Execute a saved program\n")
+}
+
+priv fn command(mut s: Screen, mut disk: Volume, line: [u8]) needs { Machine } {
+    let start = skip_spaces(line, 0)
+    if start == line.len { return }
+    let end = word_end(line, start)
+    let cmd = line[start..end]
+    let arg = skip_spaces(line, end)
+    let tail = line[arg..line.len]
+    if program_word(cmd, "help") || program_word(cmd, "?") {
+        usage(mut s)
+    } else if program_word(cmd, "info") {
+        print(mut s, "Bloody OS 0.1    BIOS x86-64    ")
+        number(mut s, Machine.ram())
+        print(mut s, " KiB usable    up ")
+        number(mut s, Machine.ticks() / 100)
+        print(mut s, " s\n")
+    } else if program_word(cmd, "clear") {
+        clear(mut s)
+        serial(27)
+        serial(91)
+        serial(50)
+        serial(74)
+        serial(27)
+        serial(91)
+        serial(72)
+    } else if program_word(cmd, "echo") {
+        output(mut s, tail)
+        put(mut s, 10)
+    } else if program_word(cmd, "off") && tail.len == 0 {
+        print(mut s, "Powering off.\n")
+        Machine.poweroff()
+    } else if program_word(cmd, "reboot") && tail.len == 0 {
+        Machine.reset()
+    } else if program_word(cmd, "ls") {
+        let used: u64 = 0
+        for i in 0..16u64 {
+            if disk.lengths[i] > 0 {
+                used += 1
+                print(mut s, "  ")
+                output(mut s, disk.names[i][0..disk.lengths[i]])
+                print(mut s, "    ")
+                number(mut s, disk.sizes[i])
+                print(mut s, " bytes\n")
+            }
+        }
+        number(mut s, 16 - used)
+        print(mut s, " slots free\n")
+    } else if program_word(cmd, "write") {
+        let n = word_end(tail, 0)
+        let content = skip_spaces(tail, n)
+        if save(mut disk, tail[0..n], tail[content..tail.len]) {
+            print(mut s, "Saved in RAM.\n")
+        } else {
+            print(mut s, "Check the name (1 to 20 characters) and free slots.\n")
+        }
+    } else if program_word(cmd, "eval") {
+        run(mut s, tail)
+    } else if program_word(cmd, "run") || program_word(cmd, "cat") || program_word(cmd, "rm") {
+        let n = word_end(tail, 0)
+        if skip_spaces(tail, n) != tail.len { print(mut s, "Use a single name.\n"); return }
+        let .Some(i) = find_file(disk, tail[0..n]) else {
+            print(mut s, "No such file. Try ls.\n")
+            return
+        }
+        if program_word(cmd, "rm") {
+            erase(mut disk, i)
+            print(mut s, "Removed.\n")
+        } else if program_word(cmd, "run") {
+            run(mut s, disk.data[i][0..disk.sizes[i]])
+        } else {
+            output(mut s, disk.data[i][0..disk.sizes[i]])
+            put(mut s, 10)
+        }
+    } else {
+        print(mut s, "Unknown command. Type help.\n")
+    }
+}
+
+priv fn shell(mut s: Screen) needs { Machine } {
+    let disk = empty_volume()
+    let _ = save(mut disk, "demo", "6 7 *")
+    let _ = save(mut disk, "welcome", "Try write square 12 dup * and then run square")
+    let keyboard = Keyboard {}
+    let line: [u8; 192] = [0; 192]
+    s.colour = 7
+    print(mut s, "Files live in RAM. Type help or try run demo.\n")
+    while true {
+        s.colour = 10
+        print(mut s, "bloody-os > ")
+        s.colour = 7
+        let n = read_line(mut s, mut keyboard, mut line)
+        command(mut s, mut disk, line[0..n])
+    }
+}

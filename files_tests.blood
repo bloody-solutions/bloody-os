@@ -1,0 +1,38 @@
+namespace bloody_os
+
+test "files update in place and deletion frees a slot" {
+    let v = empty_volume()
+    assert save(mut v, "test", "123")
+    assert find_file(v, "test") == .Some(0)
+    assert save(mut v, "test", "xy")
+    assert v.sizes[0] == 2 && v.data[0][1] == 'y'
+    assert v.lengths[1] == 0
+    erase(mut v, 0)
+    assert v.data[0][0] == 0 && v.sizes[0] == 0
+    assert find_file(v, "test").is_none()
+    assert save(mut v, "next", "test")
+    assert find_file(v, "next") == .Some(0)
+}
+
+test "full volume permits replacement and rejects overlong payloads" {
+    let v = empty_volume()
+    let name: [u8; 1] = ['a']
+    for i in 0..16u64 {
+        name[0] = 'a' + i.to_u8()
+        assert save(mut v, name, "test")
+    }
+    assert !save(mut v, "more", "x")
+    assert save(mut v, "a", "y")
+    let long: [u8; 193] = [32; 193]
+    assert !save(mut v, "a", long)
+    assert v.sizes[0] == 1 && v.data[0][0] == 'y'
+}
+
+test "flat volume validates names" {
+    let v = empty_volume()
+    assert !save(mut v, "", "")
+    assert !save(mut v, "a/b", "")
+    assert !save(mut v, "hello world", "")
+    assert !save(mut v, "123456789012345678901", "")
+    assert save(mut v, "12345678901234567890", "")
+}

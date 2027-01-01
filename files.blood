@@ -1,0 +1,54 @@
+namespace bloody_os
+
+// A flat RAM volume. Empty names are free slots, including after deletion.
+priv struct Volume {
+    names: [[u8; 20]; 16]
+    lengths: [u64; 16]
+    data: [[u8; 192]; 16]
+    sizes: [u64; 16]
+}
+
+priv fn empty_volume() -> Volume {
+    Volume {
+        names: [[0; 20]; 16], lengths: [0; 16],
+        data: [[0; 192]; 16], sizes: [0; 16]
+    }
+}
+
+priv fn find_file(disk: Volume, name: [u8]) -> Option<u64> {
+    if name.len == 0 { return .None }
+    for i in 0..16u64 {
+        if disk.lengths[i] != name.len { continue }
+        let same = for j in 0..name.len {
+            if disk.names[i][j] != name[j] { break false }
+        } else { true }
+        if same { return .Some(i) }
+    }
+    .None
+}
+
+priv fn save(mut disk: Volume, name: [u8], data: [u8]) -> bool {
+    if name.len == 0 || name.len > 20 || data.len > 192 { return false }
+    for c in name {
+        if c < 33 || c > 126 || c == '/' { return false }
+    }
+    let slot = find_file(disk, name) ?? 16
+    if slot == 16 {
+        for i in 0..16u64 {
+            if disk.lengths[i] == 0 { slot = i; break }
+        }
+    }
+    if slot == 16 { return false }
+    for i in 0..name.len { disk.names[slot][i] = name[i] }
+    for i in 0..data.len { disk.data[slot][i] = data[i] }
+    disk.sizes[slot] = data.len
+    disk.lengths[slot] = name.len
+    true
+}
+
+priv fn erase(mut disk: Volume, slot: u64) {
+    disk.names[slot] = [0; 20]
+    disk.data[slot] = [0; 192]
+    disk.lengths[slot] = 0
+    disk.sizes[slot] = 0
+}

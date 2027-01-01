@@ -1,0 +1,72 @@
+namespace bloody_os
+
+// IBM PC scan set 1. Extended codes and key releases never become text.
+@derive(Copy)
+priv struct Keyboard {
+    shifts: u8 = 0
+    extended: bool = false
+    after_cr: bool = false
+}
+
+priv fn decode(mut k: Keyboard, scan: u8) -> u8 {
+    if scan == 0xe0 { k.extended = true; return 0 }
+    if k.extended {
+        k.extended = false
+        if scan == 28 { return 10 }
+        return 0
+    }
+    if scan == 42 { k.shifts = k.shifts | 1; return 0 }
+    if scan == 54 { k.shifts = k.shifts | 2; return 0 }
+    if scan == 170 { k.shifts = k.shifts & 2; return 0 }
+    if scan == 182 { k.shifts = k.shifts & 1; return 0 }
+    if scan == 14 { return 8 }
+    if scan == 28 { return 10 }
+    if scan == 57 { return 32 }
+    if scan < 2 || scan == 15 || scan == 29 || scan > 53 { return 0 }
+    if k.shifts == 0 {
+        return "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./".byte(scan.to_u64())
+    }
+    "  !@#$$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?".byte(scan.to_u64())
+}
+
+priv fn key(mut k: Keyboard) -> u8 needs { Machine } {
+    while true {
+        if (Machine.read(0x3fd) & 1) != 0 {
+            let c = Machine.read(0x3f8)
+            let previous = k.after_cr
+            k.after_cr = c == 13
+            if c == 10 && previous { continue }
+            if c == 13 { return 10 }
+            if c == 127 { return 8 }
+            return c
+        }
+        if (Machine.read(0x64) & 1) != 0 {
+            let c = decode(mut k, Machine.read(0x60))
+            if c != 0 { return c }
+            continue
+        }
+        Machine.wait()
+    }
+    0
+}
+
+priv fn read_line(mut s: Screen, mut k: Keyboard, mut line: [u8; 192]) -> u64 needs { Machine } {
+    let count: u64 = 0
+    while true {
+        let c = key(mut k)
+        if c == 10 { put(mut s, 10); return count }
+        if c == 3 { print(mut s, "^C\n"); return 0 }
+        if c == 8 {
+            if count > 0 { count -= 1; put(mut s, 8) }
+        } else if c >= 32 && c < 127 {
+            if count < 192 {
+                line[count] = c
+                count += 1
+                put(mut s, c)
+            } else {
+                serial(7)
+            }
+        }
+    }
+    0
+}

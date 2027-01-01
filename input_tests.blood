@@ -1,0 +1,27 @@
+namespace bloody_os
+
+test "keyboard recognises shift, break and extended codes" {
+    let k = Keyboard {}
+    assert decode(mut k, 30) == 'a'
+    assert decode(mut k, 42) == 0
+    assert decode(mut k, 30) == 'A'
+    assert decode(mut k, 54) == 0
+    assert decode(mut k, 170) == 0
+    assert decode(mut k, 9) == '*'
+    assert decode(mut k, 182) == 0
+    assert decode(mut k, 53) == '/'
+    assert decode(mut k, 158) == 0
+    assert decode(mut k, 0xe0) == 0
+    assert decode(mut k, 72) == 0
+    assert decode(mut k, 28) == 10
+    for i in 0..256u64 { let _ = decode(mut k, i.to_u8()) }
+}
+
+test "separate a command from a spaced argument" {
+    let line: [u8] = "   echo   hi there"
+    let start = skip_spaces(line, 0)
+    let end = word_end(line, start)
+    assert program_word(line[start..end], "echo")
+    assert program_word(line[skip_spaces(line, end)..line.len], "hi there")
+    assert skip_spaces("   ", 0) == 3
+}

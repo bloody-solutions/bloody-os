@@ -1,0 +1,40 @@
+namespace bloody_os
+
+test "programs combine arithmetic with stack words" {
+    assert evaluate("  6  7 *  ") == .Some(42)
+    assert evaluate("3 4 swap - 5 + dup *") == .Some(36)
+    assert evaluate("21 4 / 8 + 5 %") == .Some(3)
+    assert evaluate("007 2 drop") == .Some(7)
+    assert evaluate("18446744073709551615 0 *") == .Some(0)
+    assert evaluate("18446744073709551615 1 *") == .Some(std.u64.MAX)
+}
+
+test "programs reject overflow and undefined arithmetic" {
+    assert evaluate("18446744073709551616").is_none()
+    assert evaluate("18446744073709551615 1 +").is_none()
+    assert evaluate("9223372036854775808 2 *").is_none()
+    assert evaluate("1 2 -").is_none()
+    assert evaluate("1 0 /").is_none()
+    assert evaluate("1 0 %").is_none()
+}
+
+test "programs require complete tokens and exactly one result" {
+    assert evaluate("").is_none()
+    assert evaluate("   ").is_none()
+    assert evaluate("1 2").is_none()
+    assert evaluate("1 drop").is_none()
+    assert evaluate("drop 4").is_none()
+    assert evaluate("dup").is_none()
+    assert evaluate("3 swap").is_none()
+    assert evaluate("1 +").is_none()
+    assert evaluate("1 2 +x").is_none()
+    assert evaluate("12x").is_none()
+    assert evaluate("1 2 ^").is_none()
+    assert evaluate("2 dupx +").is_none()
+}
+
+test "the program stack holds sixteen values" {
+    assert evaluate("1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 + + + + + + + + + + + + + + +") == .Some(16)
+    assert evaluate("1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 dup").is_none()
+    assert evaluate("1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1").is_none()
+}

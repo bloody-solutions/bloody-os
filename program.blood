@@ -1,0 +1,68 @@
+namespace bloody_os
+
+priv fn program_word(token: [u8], word: str) -> bool {
+    if token.len != word.len() { return false }
+    for i in 0..token.len {
+        if token[i] != word.byte(i) { return false }
+    }
+    true
+}
+
+priv fn program_value(token: [u8]) -> Option<u64> {
+    let n: u64 = 0
+    for c in token {
+        if c < '0' || c > '9' { return .None }
+        let digit = (c - '0').to_u64()
+        if n > (std.u64.MAX - digit) / 10 { return .None }
+        n = n * 10 + digit
+    }
+    .Some(n)
+}
+
+priv fn program_op(op: u8, a: u64, b: u64) -> Option<u64> {
+    if op == '+' && a <= std.u64.MAX - b { return .Some(a + b) }
+    if op == '-' && a >= b { return .Some(a - b) }
+    if op == '*' && (b == 0 || a <= std.u64.MAX / b) { return .Some(a * b) }
+    if op == '/' && b != 0 { return .Some(a / b) }
+    if op == '%' && b != 0 { return .Some(a % b) }
+    .None
+}
+
+// Each token executes once. A successful program leaves one unsigned result.
+priv fn evaluate(code: [u8]) -> Option<u64> {
+    let stack: [u64; 16] = [0; 16]
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < code.len {
+        if code[i] == ' ' {
+            i += 1
+            continue
+        }
+        let start = i
+        while i < code.len && code[i] != ' ' { i += 1 }
+        let token = code[start..i]
+        if program_word(token, "dup") {
+            if depth == 0 || depth == 16 { return .None }
+            stack[depth] = stack[depth - 1]
+            depth += 1
+        } else if program_word(token, "drop") {
+            if depth == 0 { return .None }
+            depth -= 1
+        } else if program_word(token, "swap") {
+            if depth < 2 { return .None }
+            let top = stack[depth - 1]
+            stack[depth - 1] = stack[depth - 2]
+            stack[depth - 2] = top
+        } else if token[0] >= '0' && token[0] <= '9' {
+            if depth == 16 { return .None }
+            stack[depth] = program_value(token)?
+            depth += 1
+        } else {
+            if depth < 2 || token.len != 1 { return .None }
+            let result = program_op(token[0], stack[depth - 2], stack[depth - 1])?
+            depth -= 1
+            stack[depth - 1] = result
+        }
+    }
+    if depth == 1 { .Some(stack[0]) } else { .None }
+}
